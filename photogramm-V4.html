@@ -1,0 +1,2524 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Studio SfM 3D — Scanner & Export Blender</title>
+    <!-- Tailwind CSS pour l'interface réactive moderne -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js pour le rendu 3D temps réel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Police Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #121316;
+            color: #e4e6eb;
+            overflow-x: hidden;
+            user-select: none;
+        }
+        .mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* Style inspiré de Blender / Meshroom */
+        .studio-panel {
+            background-color: #1b1d22;
+            border: 1px solid #2b2e36;
+            border-radius: 12px;
+        }
+        .studio-header {
+            background-color: #22252c;
+            border-bottom: 1px solid #2b2e36;
+            border-radius: 12px 12px 0 0;
+        }
+        .blender-accent {
+            background: linear-gradient(135deg, #ea7600 0%, #d45d00 100%);
+        }
+        .blender-accent:hover {
+            background: linear-gradient(135deg, #f7830c 0%, #e06500 100%);
+        }
+        /* Personnalisation des sliders */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 14px;
+            width: 14px;
+            border-radius: 50%;
+            background: #ea7600;
+            cursor: pointer;
+            margin-top: -5px;
+            box-shadow: 0 0 6px rgba(234, 118, 0, 0.6);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #343842;
+            border-radius: 2px;
+        }
+        /* Conteneur vidéo et canvas superposé */
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: #0b0c0e;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        @media (max-width: 768px) {
+            .video-wrapper {
+                aspect-ratio: 4 / 3;
+            }
+        }
+        .video-wrapper video,
+        .video-wrapper canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        #viewport-3d {
+            width: 100%;
+            height: 100%;
+            min-height: 360px;
+            border-radius: 8px;
+            overflow: hidden;
+            position: relative;
+            cursor: grab;
+        }
+        #viewport-3d:active {
+            cursor: grabbing;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- BARRE DE NAVIGATION SUPÉRIEURE -->
+    <header class="bg-[#181a1f] border-b border-[#2b2e36] px-4 py-3 sticky top-0 z-30">
+        <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-lg blender-accent flex items-center justify-center shadow-lg shadow-orange-600/20">
+                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 10l-2 1m0 0l-2-1m2 1v2.5M20 7l-2 1m2-1l-2-1m2 1v2.5M14 4l-2-1-2 1M4 7l2-1M4 7l2 1M4 7v2.5M12 21l-2-1m2 1l2-1m-2 1v-2.5M6 18l-2-1v-2.5M18 18l2-1v-2.5"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
+                        Studio SfM 3D
+                        <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-400 border border-orange-500/30">Blender Ready</span>
+                    </h1>
+                    <p class="text-xs text-gray-400 hidden sm:block">Reconstruction Structure-from-Motion temps réel & export nuage de points</p>
+                </div>
+            </div>
+
+            <!-- Indicateurs de performance en temps réel -->
+            <div class="flex items-center gap-2 sm:gap-4 text-xs mono bg-[#121316] px-3 py-1.5 rounded-lg border border-[#2b2e36]">
+                <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500" id="status-dot"></span>
+                    <span class="text-gray-400">FPS:</span>
+                    <span id="stat-fps" class="text-white font-semibold">0</span>
+                </div>
+                <div class="h-3 w-[1px] bg-[#2b2e36]"></div>
+                <div>
+                    <span class="text-gray-400">Points 2D:</span>
+                    <span id="stat-tracks" class="text-sky-400 font-semibold">0</span>
+                </div>
+                <div class="h-3 w-[1px] bg-[#2b2e36]"></div>
+                <div>
+                    <span class="text-gray-400">Keyframes:</span>
+                    <span id="stat-keyframes" class="text-amber-400 font-semibold">0</span>
+                </div>
+                <div class="h-3 w-[1px] bg-[#2b2e36]"></div>
+                <div>
+                    <span class="text-gray-400">Points 3D:</span>
+                    <span id="stat-points3d" class="text-orange-400 font-semibold">0</span>
+                </div>
+            </div>
+
+            <!-- Boutons d'action Export & Aide -->
+            <div class="flex items-center gap-2">
+                <button id="btn-help" class="px-3 py-2 rounded-lg bg-[#252830] hover:bg-[#2f333d] text-gray-200 text-xs font-medium border border-[#363a45] transition flex items-center gap-1.5">
+                    <svg class="w-4 h-4 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <span>Guide Blender</span>
+                </button>
+                <div id="export-btn-group" class="flex rounded-lg overflow-hidden shadow-lg shadow-orange-600/20 transition-all">
+                    <button id="btn-export-ply" class="px-3.5 py-2 blender-accent text-white text-xs font-semibold transition flex items-center gap-1.5" title="Format recommandé pour Blender avec couleurs par sommet">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                        </svg>
+                        <span id="text-export-ply">Exporter .PLY</span>
+                    </button>
+                    <button id="btn-export-obj" class="px-2.5 py-2 bg-[#b84f00] hover:bg-[#c95700] text-white text-xs font-semibold border-l border-orange-400/30 transition" title="Exporter au format Wavefront .OBJ">
+                        .OBJ
+                    </button>
+                </div>
+                <div id="mesh-btn-group" class="flex rounded-lg overflow-hidden shadow-lg shadow-sky-600/20">
+                    <button id="btn-export-mesh-ply" class="px-3 py-2 bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold transition" title="Mesh triangulé (faces + couleurs) au format .PLY, importable directement dans Blender">
+                        Mesh .PLY
+                    </button>
+                    <button id="btn-export-mesh-py" class="px-3 py-2 bg-sky-800 hover:bg-sky-700 text-white text-xs font-semibold border-l border-sky-400/30 transition" title="Script Python Blender : crée l'objet mesh, les couleurs et le matériau (Texte > Ouvrir > Exécuter)">
+                        Script Blender .py
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- NOTIFICATION / MESSAGE SYSTÈME (Remplace alert()) -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+    <!-- CONTENU PRINCIPAL : SPLIT SCREEN CAMÉRA / VIEWPORT 3D -->
+    <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+        <!-- COLONNE GAUCHE : FLUX CAMÉRA, SUIVI OPTIQUE & CONTRÔLES (5 colonnes sur desktop) -->
+        <section class="lg:col-span-5 flex flex-col gap-4">
+            <!-- Panneau Caméra -->
+            <div class="studio-panel flex flex-col">
+                <div class="studio-header px-4 py-2.5 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                        </svg>
+                        <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-200">Acquisition & Suivi Optique</h2>
+                    </div>
+                    <span id="scan-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-gray-700 text-gray-300">EN ATTENTE</span>
+                </div>
+
+                <div class="p-3 sm:p-4 flex flex-col gap-3">
+                    <!-- Sélecteur de périphérique vidéo -->
+                    <div class="flex gap-2">
+                        <select id="camera-select" class="flex-1 bg-[#121316] border border-[#2f333d] text-gray-200 text-xs rounded-lg px-3 py-2.5 focus:outline-none focus:border-orange-500">
+                            <option value="">Chargement des caméras...</option>
+                        </select>
+                        <button id="btn-switch-facing" class="px-3 py-2 bg-[#252830] hover:bg-[#30343f] border border-[#363a45] rounded-lg text-gray-200 text-xs font-medium flex items-center gap-1.5 transition" title="Basculer caméra avant / arrière (Mobile)">
+                            <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                            </svg>
+                            <span class="hidden sm:inline">Inverser</span>
+                        </button>
+                    </div>
+
+                    <!-- Flux vidéo + Overlay Canvas -->
+                    <div class="video-wrapper border border-[#2b2e36] shadow-inner">
+                        <video id="video-feed" autoplay playsinline muted></video>
+                        <canvas id="overlay-canvas"></canvas>
+
+                        <!-- Message d'accueil / Permission caméra -->
+                        <div id="camera-placeholder" class="absolute inset-0 bg-[#121316]/90 flex flex-col items-center justify-center p-6 text-center z-10">
+                            <div class="w-12 h-12 rounded-full bg-orange-500/10 border border-orange-500/30 flex items-center justify-center mb-3">
+                                <svg class="w-6 h-6 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path>
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                                </svg>
+                            </div>
+                            <p id="camera-status-text" class="text-sm font-medium text-gray-200 mb-1">Autorisation caméra requise</p>
+                            <p class="text-xs text-gray-400 max-w-xs mb-4">Sélectionnez une caméra ou cliquez ci-dessous pour démarrer le flux vidéo (HTTPS ou localhost requis).</p>
+                            <button id="btn-init-camera" class="px-4 py-2 rounded-lg blender-accent text-white text-xs font-semibold shadow-lg">
+                                Activer la caméra
+                            </button>
+                        </div>
+
+                        <!-- Indicateur de parallaxe en surimpression -->
+                        <div id="parallax-hud" class="hidden absolute bottom-2.5 left-2.5 right-2.5 bg-[#121316]/85 backdrop-blur-sm border border-[#2b2e36] rounded-lg px-3 py-2">
+                            <div class="flex items-center justify-between text-[11px] mb-1">
+                                <span id="parallax-instruction" class="font-medium text-gray-200">Déplacez latéralement la caméra (parallaxe)</span>
+                                <span id="parallax-value" class="mono text-orange-400 font-semibold">0 px</span>
+                            </div>
+                            <div class="w-full h-1.5 bg-[#262932] rounded-full overflow-hidden">
+                                <div id="parallax-bar" class="h-full bg-gradient-to-r from-sky-500 via-emerald-400 to-orange-500 transition-all duration-150" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Indicateur de complétude du nuage 3D & Objectif Blender -->
+                    <div class="bg-[#121316] border border-[#2b2e36] rounded-lg p-3 flex flex-col gap-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div class="flex items-center gap-1.5">
+                                <span class="text-gray-400">Complétude :</span>
+                                <span id="completeness-status" class="font-semibold text-gray-400">En attente</span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <label for="select-goal-pts" class="text-[11px] text-gray-400">Objectif :</label>
+                                <select id="select-goal-pts" class="bg-[#1b1d22] border border-[#2f333d] text-gray-200 text-[11px] rounded px-2 py-0.5 focus:outline-none focus:border-orange-500">
+                                    <option value="300">300 pts</option>
+                                    <option value="500" selected>500 pts</option>
+                                    <option value="1200">1200 pts</option>
+                                </select>
+                                <label class="flex items-center gap-1 text-[11px] text-gray-300 cursor-pointer" title="Arrêter automatiquement le scan dès que l'objectif de points 3D est atteint">
+                                    <input type="checkbox" id="chk-auto-stop" class="accent-orange-500 rounded">
+                                    <span>Arrêt auto</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="w-full h-2 bg-[#22252c] rounded-full overflow-hidden">
+                            <div id="completeness-bar" class="h-full bg-gray-600 transition-all duration-300" style="width: 0%"></div>
+                        </div>
+
+                        <div class="flex justify-between text-[10px] text-gray-500 mono">
+                            <span>0 pts</span>
+                            <span class="text-emerald-400/80">≥ 150 pts : Exploitable .PLY</span>
+                            <span id="goal-label-right" class="text-orange-400/80">≥ 500 pts : Optimal</span>
+                        </div>
+                    </div>
+
+                    <!-- Boutons principaux de contrôle du scan (grille 4 colonnes) -->
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <button id="btn-toggle-scan" class="py-2.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-md">
+                            <svg id="icon-play" class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                                <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"></path>
+                            </svg>
+                            <span id="text-toggle-scan">Démarrer</span>
+                        </button>
+
+                        <button id="btn-finish-scan" disabled class="py-2.5 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-md" title="Terminer le scan, recentrer l'objet et préparer l'export .PLY">
+                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                            </svg>
+                            <span>Terminer</span>
+                        </button>
+
+                        <button id="btn-capture-kf" disabled class="py-2.5 px-2.5 rounded-lg bg-[#252830] hover:bg-[#30343f] disabled:opacity-40 disabled:pointer-events-none text-gray-200 border border-[#363a45] text-xs font-semibold transition flex items-center justify-center gap-1.5">
+                            <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path>
+                            </svg>
+                            <span>+ Keyframe</span>
+                        </button>
+
+                        <button id="btn-reset-scan" class="py-2.5 px-2.5 rounded-lg bg-[#252830] hover:bg-red-950/60 hover:border-red-500/40 hover:text-red-300 text-gray-300 border border-[#363a45] text-xs font-semibold transition flex items-center justify-center gap-1.5">
+                            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+                            </svg>
+                            <span>Réinitialiser</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Panneau Paramètres SfM & Calibrage -->
+            <div class="studio-panel flex flex-col">
+                <div class="studio-header px-4 py-2.5 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path>
+                        </svg>
+                        <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-200">Paramètres Photogrammétrie</h2>
+                    </div>
+                    <label class="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+                        <input type="checkbox" id="chk-auto-kf" checked class="accent-orange-500 rounded">
+                        <span>Auto-Keyframe</span>
+                    </label>
+                </div>
+
+                <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <!-- Focale / FOV estimé -->
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-gray-400">Champ de vision (FOV)</span>
+                            <span id="val-fov" class="mono text-gray-200 font-semibold">60°</span>
+                        </div>
+                        <input type="range" id="slider-fov" min="35" max="95" value="60" class="w-full">
+                    </div>
+
+                    <!-- Seuil de parallaxe -->
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-gray-400">Parallaxe Keyframe</span>
+                            <span id="val-parallax" class="mono text-gray-200 font-semibold">32 px</span>
+                        </div>
+                        <input type="range" id="slider-parallax" min="15" max="70" value="32" class="w-full">
+                    </div>
+
+                    <!-- Nombre max de points suivis -->
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-gray-400">Densité de points</span>
+                            <span id="val-maxpts" class="mono text-gray-200 font-semibold">320</span>
+                        </div>
+                        <input type="range" id="slider-maxpts" min="120" max="600" step="20" value="320" class="w-full">
+                    </div>
+
+                    <!-- Taille des points 3D -->
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-gray-400">Taille des points 3D</span>
+                            <span id="val-ptsize" class="mono text-gray-200 font-semibold">0.080</span>
+                        </div>
+                        <input type="range" id="slider-ptsize" min="0.01" max="0.25" step="0.005" value="0.08" class="w-full">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- COLONNE DROITE : VIEWPORT 3D TEMPS RÉEL (7 colonnes sur desktop) -->
+        <section class="lg:col-span-7 studio-panel flex flex-col min-h-[450px]">
+            <div class="studio-header px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path>
+                    </svg>
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-200">Viewport 3D — Nuage de Points & Trajectoire</h2>
+                </div>
+
+                <!-- Contrôles rapides du viewport 3D -->
+                <div class="flex items-center gap-2 text-xs">
+                    <button id="btn-center-view" class="px-2.5 py-1 rounded bg-[#2a2e37] hover:bg-[#353a45] text-gray-300 border border-[#3b404c] transition">
+                        Recentrer Caméra
+                    </button>
+                    <button id="btn-toggle-frustums" class="px-2.5 py-1 rounded bg-orange-500/20 text-orange-300 border border-orange-500/40 transition">
+                        Poses Caméra: ON
+                    </button>
+                    <button id="btn-toggle-3d-hint" class="w-6 h-6 rounded bg-[#2a2e37] hover:bg-[#353a45] text-gray-300 border border-[#3b404c] font-bold transition flex items-center justify-center" title="Afficher / Masquer l'aide de capture">
+                        ?
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex-1 p-3 flex flex-col relative">
+                <div id="viewport-3d" class="flex-1 bg-[#0e1013] border border-[#2b2e36]">
+                    <!-- Légende d'interaction 3D -->
+                    <div class="absolute bottom-3 left-3 z-10 bg-[#121316]/80 backdrop-blur-sm border border-[#2b2e36] rounded-lg px-3 py-1.5 text-[11px] text-gray-400 pointer-events-none">
+                        <span class="text-gray-200 font-medium">Clic gauche / 1 doigt :</span> Orbiter &nbsp;•&nbsp;
+                        <span class="text-gray-200 font-medium">Molette / Pincer :</span> Zoom &nbsp;•&nbsp;
+                        <span class="text-gray-200 font-medium">Clic droit / 2 doigts :</span> Panoramique
+                    </div>
+
+                    <!-- Conseils de capture superposés (fermable manuellement et auto-masqué au démarrage) -->
+                    <div id="empty-3d-hint" class="absolute inset-0 z-20 flex items-center justify-center pointer-events-none p-6">
+                        <div class="bg-[#181a1f]/95 backdrop-blur-md border border-[#363a45] rounded-xl p-5 max-w-md w-full text-center shadow-2xl pointer-events-auto relative">
+                            <button id="btn-close-3d-hint" class="absolute top-3 right-3 w-7 h-7 rounded-lg bg-[#252830] hover:bg-[#323640] text-gray-400 hover:text-white flex items-center justify-center text-base leading-none transition" title="Fermer">
+                                &times;
+                            </button>
+                            <h3 class="text-sm font-semibold text-white mb-2 pr-6">Comment réussir votre scan SfM ?</h3>
+                            <ul class="text-xs text-gray-300 text-left space-y-2 mb-4">
+                                <li class="flex items-start gap-2">
+                                    <span class="text-orange-400 font-bold">1.</span>
+                                    <span>Filmez un objet ou une scène riche en textures (évitez les murs blancs unis).</span>
+                                </li>
+                                <li class="flex items-start gap-2">
+                                    <span class="text-orange-400 font-bold">2.</span>
+                                    <span><strong>Déplacez la caméra latéralement</strong> (en arc de cercle autour du sujet) plutôt que de pivoter sur place.</span>
+                                </li>
+                                <li class="flex items-start gap-2">
+                                    <span class="text-orange-400 font-bold">3.</span>
+                                    <span>Dès que la barre de complétude passe en vert (≥ 150 pts), cliquez sur <strong>Terminer</strong> puis <strong>Exporter .PLY</strong>.</span>
+                                </li>
+                            </ul>
+                            <button id="btn-dismiss-3d-hint" class="w-full py-2 rounded-lg bg-[#252830] hover:bg-[#30343f] text-gray-200 text-xs font-semibold border border-[#3a3f4b] transition">
+                                Masquer
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODALE GUIDE D'IMPORTATION BLENDER -->
+    <div id="modal-blender" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="studio-panel max-w-lg w-full shadow-2xl overflow-hidden">
+            <div class="studio-header px-5 py-3.5 flex items-center justify-between">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
+                    Importer et Rendre le Nuage de Points dans Blender
+                </h3>
+                <button id="btn-close-modal" class="text-gray-400 hover:text-white text-lg leading-none">&times;</button>
+            </div>
+            <div class="p-5 space-y-4 text-xs text-gray-300 leading-relaxed">
+                <div class="bg-[#121316] p-3.5 rounded-lg border border-[#2b2e36]">
+                    <p class="font-semibold text-orange-400 mb-1">Étape 1 : Importer le fichier .PLY</p>
+                    <p>Dans Blender (v3.x ou 4.x), allez dans <code class="text-white bg-[#252830] px-1.5 py-0.5 rounded">Fichier &gt; Importer &gt; Stanford (.ply)</code> et sélectionnez le fichier exporté.</p>
+                </div>
+                <div class="bg-[#121316] p-3.5 rounded-lg border border-[#2b2e36]">
+                    <p class="font-semibold text-sky-400 mb-1">Étape 2 : Afficher les points et leurs couleurs (Geometry Nodes)</p>
+                    <ol class="list-decimal list-inside space-y-1 text-gray-300">
+                        <li>Sélectionnez l'objet importé et ouvrez l'onglet <strong>Geometry Nodes</strong>.</li>
+                        <li>Cliquez sur <strong>New</strong> et ajoutez un nœud <code class="text-white bg-[#252830] px-1 rounded">Mesh to Points</code> (Radius: <code class="text-orange-300">0.02</code>).</li>
+                        <li>Ajoutez un nœud <code class="text-white bg-[#252830] px-1 rounded">Set Material</code> avec un matériau utilisant un nœud <strong>Color Attribute</strong> (attribut <code class="text-orange-300">Col</code>) relié au <em>Base Color</em>.</li>
+                    </ol>
+                </div>
+                <div class="bg-[#121316] p-3.5 rounded-lg border border-[#2b2e36]">
+                    <p class="font-semibold text-emerald-400 mb-1">Étape 3 : Maillage (Remesh / Convex Hull)</p>
+                    <p>Pour convertir le nuage de points en surface solide, utilisez le modificateur <strong>Remesh</strong> ou l'opérateur <code class="text-white bg-[#252830] px-1 rounded">Convex Hull</code> / <em>Points to Volume</em> dans Geometry Nodes.</p>
+                </div>
+            </div>
+            <div class="px-5 py-3 bg-[#181a1f] border-t border-[#2b2e36] flex justify-end">
+                <button id="btn-ok-modal" class="px-4 py-2 rounded-lg blender-accent text-white text-xs font-semibold">Compris</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MOTEUR MATHÉMATIQUE, VISION PAR ORDINATEUR (SfM) & RENDU THREE.JS     -->
+    <!-- ===================================================================== -->
+    <script>
+    /**
+     * ARCHITECTURE DU PIPELINE STRUCTURE-FROM-MOTION (SfM) :
+     * 1. Acquisition vidéo & conversion en niveaux de gris (résolution de traitement 480x270 pour 30+ FPS).
+     * 2. Détection de points d'intérêt Shi-Tomasi avec répartition par grille (bucketing) et suppression des non-maxima.
+     * 3. Suivi optique pyramidal Lucas-Kanade (LK) avec vérification aller-retour (Forward-Backward check).
+     * 4. Estimation de la Matrice Essentielle E par l'algorithme des 8 points normalisés + RANSAC.
+     * 5. Décomposition SVD 3x3 analytique/Jacobi pour extraire les 4 hypothèses (R, t) et test de chéralité (profondeur > 0).
+     * 6. Triangulation linéaire DLT, filtrage par erreur de reprojection, alignement d'échelle inter-keyframes et extraction RGB.
+     * 7. Rendu temps réel Three.js et génération de fichiers ASCII .PLY et .OBJ.
+     */
+
+    // =========================================================================
+    // 1. UTILITAIRES D'ALGÈBRE LINÉAIRE & SVD 3x3 POUR GÉOMÉTRIE ÉPIPOLAIRE
+    // =========================================================================
+    const LinAlg = {
+        // Multiplication de deux matrices 3x3 (tableaux plats de 9 éléments)
+        mul3x3(A, B) {
+            const C = new Float64Array(9);
+            for (let r = 0; r < 3; r++) {
+                for (let c = 0; c < 3; c++) {
+                    C[r * 3 + c] =
+                        A[r * 3 + 0] * B[0 * 3 + c] +
+                        A[r * 3 + 1] * B[1 * 3 + c] +
+                        A[r * 3 + 2] * B[2 * 3 + c];
+                }
+            }
+            return C;
+        },
+
+        // Transposée 3x3
+        transpose3x3(A) {
+            return new Float64Array([
+                A[0], A[3], A[6],
+                A[1], A[4], A[7],
+                A[2], A[5], A[8]
+            ]);
+        },
+
+        // Déterminant 3x3
+        det3x3(A) {
+            return (
+                A[0] * (A[4] * A[8] - A[5] * A[7]) -
+                A[1] * (A[3] * A[8] - A[5] * A[6]) +
+                A[2] * (A[3] * A[7] - A[4] * A[6])
+            );
+        },
+
+        // Produit matrice 3x3 * vecteur 3D
+        mul3x3Vec3(A, v) {
+            return [
+                A[0] * v[0] + A[1] * v[1] + A[2] * v[2],
+                A[3] * v[0] + A[4] * v[1] + A[5] * v[2],
+                A[6] * v[0] + A[7] * v[1] + A[8] * v[2]
+            ];
+        },
+
+        // Décomposition en valeurs singulières (SVD) pour une matrice 3x3 : A = U * diag(S) * Vt
+        // Utilise la méthode des rotations de Jacobi unilatérales (très stable pour 3x3)
+        svd3x3(A) {
+            const U = new Float64Array(A);
+            const V = new Float64Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+            const eps = 1e-12;
+
+            for (let iter = 0; iter < 30; iter++) {
+                let converged = true;
+                for (let p = 0; p < 2; p++) {
+                    for (let q = p + 1; q < 3; q++) {
+                        let alpha = 0, beta = 0, gamma = 0;
+                        for (let i = 0; i < 3; i++) {
+                            const uip = U[i * 3 + p];
+                            const uiq = U[i * 3 + q];
+                            alpha += uip * uip;
+                            beta += uiq * uiq;
+                            gamma += uip * uiq;
+                        }
+                        if (Math.abs(gamma) > eps * Math.sqrt(alpha * beta)) {
+                            converged = false;
+                            const zeta = (beta - alpha) / (2 * gamma);
+                            const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+                            const c = 1 / Math.sqrt(1 + t * t);
+                            const s = c * t;
+
+                            for (let i = 0; i < 3; i++) {
+                                const uip = U[i * 3 + p];
+                                const uiq = U[i * 3 + q];
+                                U[i * 3 + p] = c * uip - s * uiq;
+                                U[i * 3 + q] = s * uip + c * uiq;
+
+                                const vip = V[i * 3 + p];
+                                const viq = V[i * 3 + q];
+                                V[i * 3 + p] = c * vip - s * viq;
+                                V[i * 3 + q] = s * vip + c * viq;
+                            }
+                        }
+                    }
+                }
+                if (converged) break;
+            }
+
+            const S = new Float64Array(3);
+            for (let j = 0; j < 3; j++) {
+                let norm = 0;
+                for (let i = 0; i < 3; i++) norm += U[i * 3 + j] * U[i * 3 + j];
+                norm = Math.sqrt(norm);
+                S[j] = norm;
+                if (norm > 1e-12) {
+                    for (let i = 0; i < 3; i++) U[i * 3 + j] /= norm;
+                }
+            }
+
+            // Trier les valeurs singulières par ordre décroissant
+            const idx = [0, 1, 2].sort((a, b) => S[b] - S[a]);
+            const U_sorted = new Float64Array(9);
+            const V_sorted = new Float64Array(9);
+            const S_sorted = new Float64Array(3);
+            for (let j = 0; j < 3; j++) {
+                const k = idx[j];
+                S_sorted[j] = S[k];
+                for (let i = 0; i < 3; i++) {
+                    U_sorted[i * 3 + j] = U[i * 3 + k];
+                    V_sorted[i * 3 + j] = V[i * 3 + k];
+                }
+            }
+
+            // CORRECTIF : pour une matrice de rang 2 (cas de E), la 3e colonne de U est nulle.
+            // On la reconstruit par produit vectoriel (u3 = u1 x u2) pour obtenir une base orthonormée,
+            // sinon t = u3 vaut ~0 et R n'est pas une rotation -> aucune pose, aucun point 3D.
+            if (S_sorted[2] < 1e-9 * Math.max(S_sorted[0], 1e-30)) {
+                const a0 = U_sorted[0], a1 = U_sorted[3], a2 = U_sorted[6];
+                const b0 = U_sorted[1], b1 = U_sorted[4], b2 = U_sorted[7];
+                let c0 = a1 * b2 - a2 * b1;
+                let c1 = a2 * b0 - a0 * b2;
+                let c2 = a0 * b1 - a1 * b0;
+                const cn = Math.hypot(c0, c1, c2) || 1;
+                U_sorted[2] = c0 / cn;
+                U_sorted[5] = c1 / cn;
+                U_sorted[8] = c2 / cn;
+            }
+
+            return {
+                U: U_sorted,
+                S: S_sorted,
+                Vt: this.transpose3x3(V_sorted)
+            };
+        },
+
+        // Extraction du vecteur propre associé à la plus petite valeur propre d'une matrice symétrique M (NxN)
+        // Utilise Jacobi symétrique pour trouver le noyau (null-space) dans DLT et l'algorithme des 8 points
+        smallestEigenvectorSymmetric(M, n) {
+            const A = new Float64Array(M);
+            const V = new Float64Array(n * n);
+            for (let i = 0; i < n; i++) V[i * n + i] = 1.0;
+
+            // CORRECTIF : balayages cycliques complets (l'ancienne version s'arrêtait après 60 rotations,
+            // soit < 2 balayages pour une 9x9 : matrice non diagonalisée -> vecteur propre faux).
+            let scale = 0;
+            for (let i = 0; i < n * n; i++) scale += A[i] * A[i];
+            scale = Math.sqrt(scale) || 1;
+
+            for (let sweep = 0; sweep < 60; sweep++) {
+                let off = 0;
+                for (let i = 0; i < n - 1; i++) {
+                    for (let j = i + 1; j < n; j++) off += A[i * n + j] * A[i * n + j];
+                }
+                if (Math.sqrt(off) < 1e-14 * scale) break;
+
+                for (let p = 0; p < n - 1; p++) {
+                    for (let q = p + 1; q < n; q++) {
+                        const apq = A[p * n + q];
+                        if (Math.abs(apq) < 1e-300) continue;
+                        const app = A[p * n + p];
+                        const aqq = A[q * n + q];
+                        const tau = (aqq - app) / (2 * apq);
+                        const t = Math.sign(tau || 1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+                        const c = 1 / Math.sqrt(1 + t * t);
+                        const s = c * t;
+
+                        A[p * n + p] = app - t * apq;
+                        A[q * n + q] = aqq + t * apq;
+                        A[p * n + q] = A[q * n + p] = 0;
+
+                        for (let k = 0; k < n; k++) {
+                            if (k !== p && k !== q) {
+                                const akp = A[k * n + p];
+                                const akq = A[k * n + q];
+                                A[k * n + p] = A[p * n + k] = c * akp - s * akq;
+                                A[k * n + q] = A[q * n + k] = s * akp + c * akq;
+                            }
+                            const vkp = V[k * n + p];
+                            const vkq = V[k * n + q];
+                            V[k * n + p] = c * vkp - s * vkq;
+                            V[k * n + q] = s * vkp + c * vkq;
+                        }
+                    }
+                }
+            }
+
+            let minIdx = 0;
+            let minVal = A[0];
+            for (let i = 1; i < n; i++) {
+                if (A[i * n + i] < minVal) {
+                    minVal = A[i * n + i];
+                    minIdx = i;
+                }
+            }
+
+            const eigVec = new Float64Array(n);
+            for (let i = 0; i < n; i++) eigVec[i] = V[i * n + minIdx];
+            return eigVec;
+        }
+    };
+
+    // =========================================================================
+    // 2. MOTEUR DE VISION PAR ORDINATEUR (DÉTECTION, LUCAS-KANADE & SFM)
+    // =========================================================================
+    class SfMEngine {
+        constructor(procWidth = 480, procHeight = 270) {
+            this.W = procWidth;
+            this.H = procHeight;
+
+            // Canvas interne hors-écran pour l'extraction rapide des pixels
+            this.procCanvas = document.createElement('canvas');
+            this.procCanvas.width = this.W;
+            this.procCanvas.height = this.H;
+            this.procCtx = this.procCanvas.getContext('2d', { willReadFrequently: true });
+
+            // Pyramides d'images en niveaux de gris (3 niveaux : 1x, 0.5x, 0.25x)
+            this.currPyr = null;
+            this.prevPyr = null;
+            this.kfPyr = null;
+            this.kfColorData = null;
+
+            // Pistes actives : { id, kfX, kfY, x, y, prevX, prevY, worldPtIdx }
+            this.tracks = [];
+            this.nextTrackId = 1;
+
+            // Reconstruction 3D globale
+            this.points3D = []; // { x, y, z, r, g, b }
+            this.keyframes = []; // { R: Float64Array(9), t: [x,y,z] } (pose caméra -> monde)
+
+            // Pose courante de la caméra de référence (Keyframe active)
+            this.currR = new Float64Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+            this.currT = [0, 0, 0];
+
+            // Paramètres ajustables
+            this.fovDeg = 60;
+            this.parallaxThreshold = 32;
+            this.maxFeatures = 320;
+            this.autoKeyframe = true;
+            this.medianParallax = 0;
+            this.failCooldown = 0;
+        }
+
+        reset() {
+            this.currPyr = null;
+            this.prevPyr = null;
+            this.kfPyr = null;
+            this.kfColorData = null;
+            this.tracks = [];
+            this.points3D = [];
+            this.keyframes = [];
+            this.currR = new Float64Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+            this.currT = [0, 0, 0];
+            this.medianParallax = 0;
+            this.failCooldown = 0;
+        }
+
+        // Points convertis du repère Vision (Y bas, Z avant) vers le repère Three.js (Y haut, Z arrière)
+        getPointsThree() {
+            return this.points3D.map(p => ({ x: p.x, y: -p.y, z: -p.z, r: p.r, g: p.g, b: p.b }));
+        }
+
+        // Calcule la focale en pixels à partir du FOV horizontal
+        getFocalLength() {
+            const rad = (this.fovDeg * Math.PI) / 180;
+            return (this.W * 0.5) / Math.tan(rad * 0.5);
+        }
+
+        // Convertit un point pixel (u, v) en coordonnées caméra normalisées (x, y)
+        pixelToNormalized(u, v) {
+            const f = this.getFocalLength();
+            const cx = this.W * 0.5;
+            const cy = this.H * 0.5;
+            return [(u - cx) / f, (v - cy) / f];
+        }
+
+        // Construit une pyramide gaussienne 3 niveaux à partir du flux vidéo
+        buildPyramid(videoElement) {
+            this.procCtx.drawImage(videoElement, 0, 0, this.W, this.H);
+            const imgData = this.procCtx.getImageData(0, 0, this.W, this.H);
+            const rgba = imgData.data;
+
+            const gray0 = new Float32Array(this.W * this.H);
+            for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+                gray0[j] = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+            }
+
+            const pyr = [{ data: gray0, w: this.W, h: this.H }];
+            for (let lvl = 1; lvl < 3; lvl++) {
+                const prev = pyr[lvl - 1];
+                const nw = prev.w >> 1;
+                const nh = prev.h >> 1;
+                const nextData = new Float32Array(nw * nh);
+                for (let y = 0; y < nh; y++) {
+                    const sy = y << 1;
+                    for (let x = 0; x < nw; x++) {
+                        const sx = x << 1;
+                        const idx = sy * prev.w + sx;
+                        nextData[y * nw + x] = 0.25 * (
+                            prev.data[idx] +
+                            prev.data[idx + 1] +
+                            prev.data[idx + prev.w] +
+                            prev.data[idx + prev.w + 1]
+                        );
+                    }
+                }
+                pyr.push({ data: nextData, w: nw, h: nh });
+            }
+            return { pyr, rgba };
+        }
+
+        // Détecteur de coins Shi-Tomasi avec répartition spatiale par grille (Bucketing)
+        detectFeatures(gray, w, h, existingTracks, targetCount) {
+            const gridCols = 16;
+            const gridRows = 9;
+            const cellW = w / gridCols;
+            const cellH = h / gridRows;
+            const gridCounts = new Uint8Array(gridCols * gridRows);
+            const maxPerCell = Math.max(2, Math.ceil(targetCount / (gridCols * gridRows)));
+
+            // Marquer les cellules déjà occupées par des points suivis
+            for (const tr of existingTracks) {
+                const gx = Math.min(gridCols - 1, Math.max(0, Math.floor(tr.x / cellW)));
+                const gy = Math.min(gridRows - 1, Math.max(0, Math.floor(tr.y / cellH)));
+                gridCounts[gy * gridCols + gx]++;
+            }
+
+            // Calculer le score de Harris / Shi-Tomasi sur une grille sous-échantillonnée
+            const candidates = [];
+            const margin = 12;
+            const step = 3;
+
+            for (let y = margin; y < h - margin; y += step) {
+                const gy = Math.floor(y / cellH);
+                for (let x = margin; x < w - margin; x += step) {
+                    const gx = Math.floor(x / cellW);
+                    if (gridCounts[gy * gridCols + gx] >= maxPerCell) continue;
+
+                    // Vérifier distance minimale aux pistes existantes
+                    let tooClose = false;
+                    for (const tr of existingTracks) {
+                        const dx = tr.x - x;
+                        const dy = tr.y - y;
+                        if (dx * dx + dy * dy < 64) {
+                            tooClose = true;
+                            break;
+                        }
+                    }
+                    if (tooClose) continue;
+
+                    // Tenseur de structure 3x3
+                    let sxx = 0, syy = 0, sxy = 0;
+                    for (let dy = -1; dy <= 1; dy++) {
+                        const row = (y + dy) * w;
+                        for (let dx = -1; dx <= 1; dx++) {
+                            const idx = row + (x + dx);
+                            const ix = 0.5 * (gray[idx + 1] - gray[idx - 1]);
+                            const iy = 0.5 * (gray[idx + w] - gray[idx - w]);
+                            sxx += ix * ix;
+                            syy += iy * iy;
+                            sxy += ix * iy;
+                        }
+                    }
+                    // Valeur propre minimale (critère Shi-Tomasi)
+                    const trace = sxx + syy;
+                    const det = sxx * syy - sxy * sxy;
+                    const disc = Math.max(0, trace * trace * 0.25 - det);
+                    const minEig = trace * 0.5 - Math.sqrt(disc);
+
+                    if (minEig > 180) {
+                        candidates.push({ x, y, score: minEig, cell: gy * gridCols + gx });
+                    }
+                }
+            }
+
+            // Trier les candidats par netteté décroissante
+            candidates.sort((a, b) => b.score - a.score);
+
+            const added = [];
+            for (const c of candidates) {
+                if (existingTracks.length + added.length >= targetCount) break;
+                if (gridCounts[c.cell] >= maxPerCell) continue;
+
+                // Suppression des non-maxima locaux
+                let near = false;
+                for (const a of added) {
+                    const dx = a.x - c.x;
+                    const dy = a.y - c.y;
+                    if (dx * dx + dy * dy < 64) {
+                        near = true;
+                        break;
+                    }
+                }
+                if (near) continue;
+
+                gridCounts[c.cell]++;
+                added.push({
+                    id: this.nextTrackId++,
+                    kfX: c.x,
+                    kfY: c.y,
+                    x: c.x,
+                    y: c.y,
+                    prevX: c.x,
+                    prevY: c.y,
+                    worldPtIdx: -1
+                });
+            }
+            return added;
+        }
+
+        // Interpolation bilinéaire sub-pixel sur une image Float32Array
+        sampleBilinear(img, w, h, x, y) {
+            const x0 = Math.floor(x);
+            const y0 = Math.floor(y);
+            const dx = x - x0;
+            const dy = y - y0;
+            const idx = y0 * w + x0;
+            const v00 = img[idx];
+            const v10 = img[idx + 1];
+            const v01 = img[idx + w];
+            const v11 = img[idx + w + 1];
+            return (1 - dy) * ((1 - dx) * v00 + dx * v10) + dy * ((1 - dx) * v01 + dx * v11);
+        }
+
+        // Suivi optique Lucas-Kanade pyramidal (3 niveaux) pour un point (x, y)
+        trackPointLK(pyrA, pyrB, x, y) {
+            let vx = 0, vy = 0;
+            const winR = 4; // Fenêtre 9x9
+
+            for (let lvl = 2; lvl >= 0; lvl--) {
+                const scale = 1 / (1 << lvl);
+                const imgA = pyrA[lvl].data;
+                const imgB = pyrB[lvl].data;
+                const w = pyrA[lvl].w;
+                const h = pyrA[lvl].h;
+
+                const px = x * scale;
+                const py = y * scale;
+                vx *= 2;
+                vy *= 2;
+
+                if (px < winR + 2 || px >= w - winR - 3 || py < winR + 2 || py >= h - winR - 3) {
+                    return null;
+                }
+
+                // Calculer la matrice de gradient spatial G sur la fenêtre autour de (px, py) dans imgA
+                let gxx = 0, gyy = 0, gxy = 0;
+                const patchA = new Float32Array((2 * winR + 1) * (2 * winR + 1));
+                const gradX = new Float32Array(patchA.length);
+                const gradY = new Float32Array(patchA.length);
+
+                let pIdx = 0;
+                for (let dy = -winR; dy <= winR; dy++) {
+                    for (let dx = -winR; dx <= winR; dx++) {
+                        const sx = px + dx;
+                        const sy = py + dy;
+                        const val = this.sampleBilinear(imgA, w, h, sx, sy);
+                        const ix = 0.5 * (this.sampleBilinear(imgA, w, h, sx + 1, sy) - this.sampleBilinear(imgA, w, h, sx - 1, sy));
+                        const iy = 0.5 * (this.sampleBilinear(imgA, w, h, sx, sy + 1) - this.sampleBilinear(imgA, w, h, sx, sy - 1));
+                        patchA[pIdx] = val;
+                        gradX[pIdx] = ix;
+                        gradY[pIdx] = iy;
+                        gxx += ix * ix;
+                        gyy += iy * iy;
+                        gxy += ix * iy;
+                        pIdx++;
+                    }
+                }
+
+                const det = gxx * gyy - gxy * gxy;
+                if (det < 1e-3) return null;
+                const invDet = 1.0 / det;
+
+                // Itérations Gauss-Newton sur le niveau courant
+                for (let iter = 0; iter < 5; iter++) {
+                    const tx = px + vx;
+                    const ty = py + vy;
+                    if (tx < winR + 1 || tx >= w - winR - 2 || ty < winR + 1 || ty >= h - winR - 2) {
+                        return null;
+                    }
+
+                    let bx = 0, by = 0;
+                    pIdx = 0;
+                    for (let dy = -winR; dy <= winR; dy++) {
+                        for (let dx = -winR; dx <= winR; dx++) {
+                            const valB = this.sampleBilinear(imgB, w, h, tx + dx, ty + dy);
+                            const diff = patchA[pIdx] - valB;
+                            bx += diff * gradX[pIdx];
+                            by += diff * gradY[pIdx];
+                            pIdx++;
+                        }
+                    }
+
+                    const stepX = invDet * (gyy * bx - gxy * by);
+                    const stepY = invDet * (-gxy * bx + gxx * by);
+                    vx += stepX;
+                    vy += stepY;
+
+                    if (stepX * stepX + stepY * stepY < 0.01) break;
+                }
+            }
+
+            const finalX = x + vx;
+            const finalY = y + vy;
+            if (finalX < 8 || finalX >= this.W - 8 || finalY < 8 || finalY >= this.H - 8) {
+                return null;
+            }
+            return { x: finalX, y: finalY };
+        }
+
+        // Estimation de la Matrice Essentielle E via l'algorithme des 8 points normalisés
+        computeEssential8Point(pts1, pts2) {
+            const n = pts1.length;
+            if (n < 8) return null;
+
+            // Normalisation de Hartley pour stabilité numérique
+            let m1x = 0, m1y = 0, m2x = 0, m2y = 0;
+            for (let i = 0; i < n; i++) {
+                m1x += pts1[i][0]; m1y += pts1[i][1];
+                m2x += pts2[i][0]; m2y += pts2[i][1];
+            }
+            m1x /= n; m1y /= n; m2x /= n; m2y /= n;
+
+            let d1 = 0, d2 = 0;
+            for (let i = 0; i < n; i++) {
+                d1 += Math.hypot(pts1[i][0] - m1x, pts1[i][1] - m1y);
+                d2 += Math.hypot(pts2[i][0] - m2x, pts2[i][1] - m2y);
+            }
+            const s1 = (d1 > 1e-8) ? (Math.SQRT2 * n) / d1 : 1;
+            const s2 = (d2 > 1e-8) ? (Math.SQRT2 * n) / d2 : 1;
+
+            // Construire AtA (9x9) directement
+            const AtA = new Float64Array(81);
+            const row = new Float64Array(9);
+
+            for (let i = 0; i < n; i++) {
+                const x1 = (pts1[i][0] - m1x) * s1;
+                const y1 = (pts1[i][1] - m1y) * s1;
+                const x2 = (pts2[i][0] - m2x) * s2;
+                const y2 = (pts2[i][1] - m2y) * s2;
+
+                row[0] = x2 * x1; row[1] = x2 * y1; row[2] = x2;
+                row[3] = y2 * x1; row[4] = y2 * y1; row[5] = y2;
+                row[6] = x1;      row[7] = y1;      row[8] = 1;
+
+                for (let r = 0; r < 9; r++) {
+                    for (let c = r; c < 9; c++) {
+                        AtA[r * 9 + c] += row[r] * row[c];
+                    }
+                }
+            }
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < r; c++) {
+                    AtA[r * 9 + c] = AtA[c * 9 + r];
+                }
+            }
+
+            const fVec = LinAlg.smallestEigenvectorSymmetric(AtA, 9);
+
+            // Dénormaliser : E = T2^T * F_norm * T1
+            const T1 = new Float64Array([s1, 0, -s1 * m1x, 0, s1, -s1 * m1y, 0, 0, 1]);
+            const T2t = new Float64Array([s2, 0, 0, 0, s2, 0, -s2 * m2x, -s2 * m2y, 1]);
+            let E = LinAlg.mul3x3(T2t, LinAlg.mul3x3(fVec, T1));
+
+            // Projeter E sur la variété des matrices essentielles : diag(1, 1, 0)
+            const { U, Vt } = LinAlg.svd3x3(E);
+            const diag110 = new Float64Array([1, 0, 0, 0, 1, 0, 0, 0, 0]);
+            E = LinAlg.mul3x3(U, LinAlg.mul3x3(diag110, Vt));
+            return E;
+        }
+
+        // Erreur de Sampson au carré pour évaluer la qualité d'un point vis-à-vis de E
+        sampsonErrorSq(E, p1, p2) {
+            const x1 = p1[0], y1 = p1[1];
+            const x2 = p2[0], y2 = p2[1];
+
+            const Ex1_0 = E[0] * x1 + E[1] * y1 + E[2];
+            const Ex1_1 = E[3] * x1 + E[4] * y1 + E[5];
+            const Ex1_2 = E[6] * x1 + E[7] * y1 + E[8];
+
+            const Etx2_0 = E[0] * x2 + E[3] * y2 + E[6];
+            const Etx2_1 = E[1] * x2 + E[4] * y2 + E[7];
+
+            const num = x2 * Ex1_0 + y2 * Ex1_1 + Ex1_2;
+            const denom = Ex1_0 * Ex1_0 + Ex1_1 * Ex1_1 + Etx2_0 * Etx2_0 + Etx2_1 * Etx2_1;
+            return (num * num) / (denom + 1e-12);
+        }
+
+        // RANSAC robuste pour estimer E et filtrer les faux appariements
+        estimateEssentialRANSAC(normPts1, normPts2) {
+            const n = normPts1.length;
+            if (n < 10) return null;
+
+            const f = this.getFocalLength();
+            // Seuil d'erreur de 2.5 pixels converti en coordonnées normalisées
+            const threshSq = Math.pow(2.5 / f, 2);
+
+            let bestE = null;
+            let bestInliers = [];
+            const indices = Array.from({ length: n }, (_, i) => i);
+
+            for (let iter = 0; iter < 110; iter++) {
+                // Tirage aléatoire de 8 correspondances (Fisher-Yates partiel)
+                for (let k = 0; k < 8; k++) {
+                    const r = k + Math.floor(Math.random() * (n - k));
+                    const tmp = indices[k];
+                    indices[k] = indices[r];
+                    indices[r] = tmp;
+                }
+
+                const sub1 = [], sub2 = [];
+                for (let k = 0; k < 8; k++) {
+                    sub1.push(normPts1[indices[k]]);
+                    sub2.push(normPts2[indices[k]]);
+                }
+
+                const E = this.computeEssential8Point(sub1, sub2);
+                if (!E) continue;
+
+                const inliers = [];
+                for (let i = 0; i < n; i++) {
+                    if (this.sampsonErrorSq(E, normPts1[i], normPts2[i]) < threshSq) {
+                        inliers.push(i);
+                    }
+                }
+
+                if (inliers.length > bestInliers.length) {
+                    bestInliers = inliers;
+                    bestE = E;
+                }
+            }
+
+            if (bestInliers.length < 8) return null;
+
+            // Raffiner E sur tous les inliers
+            const in1 = bestInliers.map(i => normPts1[i]);
+            const in2 = bestInliers.map(i => normPts2[i]);
+            const refinedE = this.computeEssential8Point(in1, in2) || bestE;
+
+            return { E: refinedE, inliers: bestInliers };
+        }
+
+        // Triangulation linéaire DLT d'un point 3D à partir de deux vues normalisées
+        // Vue 1 = [I | 0], Vue 2 = [R | t] (transformation monde -> caméra 2)
+        triangulatePointDLT(p1, p2, R, t) {
+            const x1 = p1[0], y1 = p1[1];
+            const x2 = p2[0], y2 = p2[1];
+
+            // Construire la matrice A (4x4) -> AtA (4x4)
+            const rows = [
+                [-1, 0, x1, 0],
+                [0, -1, y1, 0],
+                [x2 * R[6] - R[0], x2 * R[7] - R[1], x2 * R[8] - R[2], x2 * t[2] - t[0]],
+                [y2 * R[6] - R[3], y2 * R[7] - R[4], y2 * R[8] - R[5], y2 * t[2] - t[1]]
+            ];
+
+            const AtA = new Float64Array(16);
+            for (let k = 0; k < 4; k++) {
+                const r = rows[k];
+                for (let i = 0; i < 4; i++) {
+                    for (let j = 0; j < 4; j++) {
+                        AtA[i * 4 + j] += r[i] * r[j];
+                    }
+                }
+            }
+
+            const Xh = LinAlg.smallestEigenvectorSymmetric(AtA, 4);
+            if (Math.abs(Xh[3]) < 1e-8) return null;
+
+            return [Xh[0] / Xh[3], Xh[1] / Xh[3], Xh[2] / Xh[3]];
+        }
+
+        // Décompose E en (R, t) relatif (caméra 1 -> caméra 2) via test de chéralité
+        decomposeEssential(E, inliers1, inliers2) {
+            let { U, Vt } = LinAlg.svd3x3(E);
+
+            // Garantir det(U) > 0 et det(Vt) > 0 pour obtenir des rotations propres
+            if (LinAlg.det3x3(U) < 0) {
+                for (let i = 0; i < 9; i++) U[i] = -U[i];
+            }
+            if (LinAlg.det3x3(Vt) < 0) {
+                for (let i = 0; i < 9; i++) Vt[i] = -Vt[i];
+            }
+
+            const W = new Float64Array([0, -1, 0, 1, 0, 0, 0, 0, 1]);
+            const Wt = new Float64Array([0, 1, 0, -1, 0, 0, 0, 0, 1]);
+
+            const R1 = LinAlg.mul3x3(U, LinAlg.mul3x3(W, Vt));
+            const R2 = LinAlg.mul3x3(U, LinAlg.mul3x3(Wt, Vt));
+            const tPos = [U[2], U[5], U[8]];
+            const tNeg = [-U[2], -U[5], -U[8]];
+
+            const candidates = [
+                { R: R1, t: tPos },
+                { R: R1, t: tNeg },
+                { R: R2, t: tPos },
+                { R: R2, t: tNeg }
+            ];
+
+            let bestCand = null;
+            let maxValid = -1;
+
+            for (const cand of candidates) {
+                let validCount = 0;
+                const stepC = Math.max(1, Math.floor(inliers1.length / 60));
+                for (let i = 0; i < inliers1.length; i += stepC) {
+                    const X = this.triangulatePointDLT(inliers1[i], inliers2[i], cand.R, cand.t);
+                    if (!X) continue;
+                    // Profondeur devant caméra 1 (Z1 > 0)
+                    const z1 = X[2];
+                    // Profondeur devant caméra 2 (Z2 > 0)
+                    const X2 = LinAlg.mul3x3Vec3(cand.R, X);
+                    const z2 = X2[2] + cand.t[2];
+
+                    if (z1 > 0.05 && z1 < 80 && z2 > 0.05 && z2 < 80) {
+                        validCount++;
+                    }
+                }
+                if (validCount > maxValid) {
+                    maxValid = validCount;
+                    bestCand = cand;
+                }
+            }
+
+            return (maxValid >= 5) ? bestCand : null;
+        }
+
+        // Traitement principal appelé à chaque image vidéo pendant le scan
+        processFrame(videoElement) {
+            const { pyr, rgba } = this.buildPyramid(videoElement);
+            this.currPyr = pyr;
+
+            // Initialisation de la toute première Keyframe
+            if (!this.kfPyr) {
+                this.kfPyr = pyr;
+                this.kfColorData = new Uint8ClampedArray(rgba);
+                this.prevPyr = pyr;
+                this.tracks = this.detectFeatures(pyr[0].data, this.W, this.H, [], this.maxFeatures);
+                this.keyframes.push({
+                    R: new Float64Array(this.currR),
+                    t: [...this.currT]
+                });
+                return { keyframeAdded: true, newPointsCount: 0 };
+            }
+
+            // 1. Suivre chaque point actif depuis l'image précédente vers l'image courante
+            const survivingTracks = [];
+            const displacements = [];
+
+            for (const tr of this.tracks) {
+                const fwd = this.trackPointLK(this.prevPyr, this.currPyr, tr.x, tr.y);
+                if (!fwd) continue;
+
+                // Vérification aller-retour (Forward-Backward consistency)
+                const bwd = this.trackPointLK(this.currPyr, this.prevPyr, fwd.x, fwd.y);
+                if (!bwd || Math.hypot(bwd.x - tr.x, bwd.y - tr.y) > 1.8) continue;
+
+                tr.prevX = tr.x;
+                tr.prevY = tr.y;
+                tr.x = fwd.x;
+                tr.y = fwd.y;
+
+                const disp = Math.hypot(tr.x - tr.kfX, tr.y - tr.kfY);
+                displacements.push(disp);
+                survivingTracks.push(tr);
+            }
+
+            this.tracks = survivingTracks;
+            this.prevPyr = this.currPyr;
+
+            // Calculer la parallaxe médiane par rapport à la dernière Keyframe
+            if (displacements.length > 0) {
+                displacements.sort((a, b) => a - b);
+                this.medianParallax = displacements[Math.floor(displacements.length * 0.5)];
+            } else {
+                this.medianParallax = 0;
+            }
+
+            // Si trop peu de points suivis, réinitialiser la Keyframe sur l'image courante
+            if (this.tracks.length < 25) {
+                this.kfPyr = this.currPyr;
+                this.kfColorData = new Uint8ClampedArray(rgba);
+                this.tracks = this.detectFeatures(this.currPyr[0].data, this.W, this.H, [], this.maxFeatures);
+                return { keyframeAdded: false, newPointsCount: 0, lostTracking: true };
+            }
+
+            // 2. Déclencher la triangulation si le mode Auto-Keyframe est actif et la parallaxe suffisante
+            if (this.failCooldown > 0) this.failCooldown--;
+            if (this.autoKeyframe && this.medianParallax >= this.parallaxThreshold && this.failCooldown === 0) {
+                const res = this.promoteCurrentFrameToKeyframe(rgba);
+                // CORRECTIF : évite de relancer RANSAC (coûteux) à chaque image après un échec
+                if (!res.keyframeAdded) this.failCooldown = 8;
+                return res;
+            }
+
+            return { keyframeAdded: false, newPointsCount: 0 };
+        }
+
+        // Convertit l'image courante en Keyframe, estime (R, t) et triangule les points 3D
+        promoteCurrentFrameToKeyframe(currentRgba = null) {
+            if (!this.currPyr || this.tracks.length < 12) {
+                return { keyframeAdded: false, newPointsCount: 0 };
+            }
+
+            if (!currentRgba) {
+                this.procCtx.drawImage(document.getElementById('video-feed'), 0, 0, this.W, this.H);
+                currentRgba = this.procCtx.getImageData(0, 0, this.W, this.H).data;
+            }
+
+            const norm1 = [];
+            const norm2 = [];
+            for (const tr of this.tracks) {
+                norm1.push(this.pixelToNormalized(tr.kfX, tr.kfY));
+                norm2.push(this.pixelToNormalized(tr.x, tr.y));
+            }
+
+            // Estimation de la Matrice Essentielle E par RANSAC
+            const ransacRes = this.estimateEssentialRANSAC(norm1, norm2);
+            if (!ransacRes) {
+                return { keyframeAdded: false, newPointsCount: 0 };
+            }
+
+            const inlierNorm1 = ransacRes.inliers.map(i => norm1[i]);
+            const inlierNorm2 = ransacRes.inliers.map(i => norm2[i]);
+
+            // Décomposition SVD pour obtenir R_rel et t_rel (caméra KF1 -> caméra KF2)
+            const poseRel = this.decomposeEssential(ransacRes.E, inlierNorm1, inlierNorm2);
+            if (!poseRel) {
+                return { keyframeAdded: false, newPointsCount: 0 };
+            }
+
+            // Triangulation DLT des points inliers dans le repère de KF1
+            const triangulatedLocal = [];
+            const f = this.getFocalLength();
+            const maxReprojSq = Math.pow(3.0 / f, 2);
+
+            for (let k = 0; k < ransacRes.inliers.length; k++) {
+                const trackIdx = ransacRes.inliers[k];
+                const tr = this.tracks[trackIdx];
+                const p1 = inlierNorm1[k];
+                const p2 = inlierNorm2[k];
+
+                const X1 = this.triangulatePointDLT(p1, p2, poseRel.R, poseRel.t);
+                if (!X1) continue;
+
+                // Vérifier la profondeur et l'angle de parallaxe
+                const X2 = LinAlg.mul3x3Vec3(poseRel.R, X1);
+                X2[0] += poseRel.t[0];
+                X2[1] += poseRel.t[1];
+                X2[2] += poseRel.t[2];
+
+                if (X1[2] <= 0.2 || X1[2] > 80 || X2[2] <= 0.2 || X2[2] > 80) continue;
+
+                // Vérifier l'erreur de reprojection dans les deux vues
+                const err1 = Math.pow(X1[0] / X1[2] - p1[0], 2) + Math.pow(X1[1] / X1[2] - p1[1], 2);
+                const err2 = Math.pow(X2[0] / X2[2] - p2[0], 2) + Math.pow(X2[1] / X2[2] - p2[1], 2);
+                if (err1 > maxReprojSq || err2 > maxReprojSq) continue;
+
+                triangulatedLocal.push({ trackIdx, tr, X1 });
+            }
+
+            if (triangulatedLocal.length < 6) {
+                return { keyframeAdded: false, newPointsCount: 0 };
+            }
+
+            // 3. Alignement d'échelle (Scale Alignment) avec les points 3D déjà existants
+            let scale = 1.0;
+            const scaleRatios = [];
+            const R_kf1_t = LinAlg.transpose3x3(this.currR);
+
+            for (const item of triangulatedLocal) {
+                if (item.tr.worldPtIdx >= 0) {
+                    const existingW = this.points3D[item.tr.worldPtIdx];
+                    // Transformer existingW du monde vers le repère de KF1 : X_cam1 = R_kf1^T * (W - t_kf1)
+                    const diffW = [
+                        existingW.x - this.currT[0],
+                        existingW.y - this.currT[1],
+                        existingW.z - this.currT[2]
+                    ];
+                    const X_cam1_known = LinAlg.mul3x3Vec3(R_kf1_t, diffW);
+                    const distKnown = Math.hypot(X_cam1_known[0], X_cam1_known[1], X_cam1_known[2]);
+                    const distNew = Math.hypot(item.X1[0], item.X1[1], item.X1[2]);
+                    if (distNew > 1e-4 && distKnown > 1e-4) {
+                        scaleRatios.push(distKnown / distNew);
+                    }
+                }
+            }
+
+            if (scaleRatios.length >= 3) {
+                scaleRatios.sort((a, b) => a - b);
+                const medScale = scaleRatios[Math.floor(scaleRatios.length * 0.5)];
+                if (medScale > 0.15 && medScale < 6.0) {
+                    scale = medScale;
+                }
+            }
+
+            // 4. Transformer les nouveaux points 3D vers le repère Monde et extraire leur couleur RGB
+            let addedCount = 0;
+            for (const item of triangulatedLocal) {
+                const X_scaled = [
+                    item.X1[0] * scale,
+                    item.X1[1] * scale,
+                    item.X1[2] * scale
+                ];
+                const W_rot = LinAlg.mul3x3Vec3(this.currR, X_scaled);
+                const wx = W_rot[0] + this.currT[0];
+                const wy = W_rot[1] + this.currT[1];
+                const wz = W_rot[2] + this.currT[2];
+
+                // Couleur échantillonnée sur l'image courante
+                const px = Math.min(this.W - 1, Math.max(0, Math.round(item.tr.x)));
+                const py = Math.min(this.H - 1, Math.max(0, Math.round(item.tr.y)));
+                const cIdx = (py * this.W + px) * 4;
+                const r = currentRgba[cIdx];
+                const g = currentRgba[cIdx + 1];
+                const b = currentRgba[cIdx + 2];
+
+                if (item.tr.worldPtIdx >= 0) {
+                    // Moyenne pondérée pour affiner le point existant
+                    const pt = this.points3D[item.tr.worldPtIdx];
+                    pt.x = pt.x * 0.65 + wx * 0.35;
+                    pt.y = pt.y * 0.65 + wy * 0.35;
+                    pt.z = pt.z * 0.65 + wz * 0.35;
+                } else {
+                    // CORRECTIF : on stocke en repère Vision (Y bas, Z avant), cohérent avec l'alignement
+                    // d'échelle et le moyennage. La conversion vers Three/Blender se fait à l'affichage (getPointsThree).
+                    const newIdx = this.points3D.length;
+                    this.points3D.push({
+                        x: wx,
+                        y: wy,
+                        z: wz,
+                        r,
+                        g,
+                        b
+                    });
+                    item.tr.worldPtIdx = newIdx;
+                    addedCount++;
+                }
+            }
+
+            // 5. Chaîner la pose globale de la nouvelle Keyframe (Monde <- Caméra 2)
+            // X_cam2 = R_rel * X_cam1 + t_rel => X_cam1 = R_rel^T * (X_cam2 - t_rel)
+            const R_rel_t = LinAlg.transpose3x3(poseRel.R);
+            const t_rel_scaled = [
+                poseRel.t[0] * scale,
+                poseRel.t[1] * scale,
+                poseRel.t[2] * scale
+            ];
+            const deltaWorld = LinAlg.mul3x3Vec3(this.currR, LinAlg.mul3x3Vec3(R_rel_t, [
+                -t_rel_scaled[0],
+                -t_rel_scaled[1],
+                -t_rel_scaled[2]
+            ]));
+
+            this.currT = [
+                this.currT[0] + deltaWorld[0],
+                this.currT[1] + deltaWorld[1],
+                this.currT[2] + deltaWorld[2]
+            ];
+            this.currR = LinAlg.mul3x3(this.currR, R_rel_t);
+
+            this.keyframes.push({
+                R: new Float64Array(this.currR),
+                t: [...this.currT]
+            });
+
+            // 6. Mettre à jour la référence Keyframe et compléter les pistes avec de nouveaux points
+            this.kfPyr = this.currPyr;
+            this.kfColorData = new Uint8ClampedArray(currentRgba);
+            for (const tr of this.tracks) {
+                tr.kfX = tr.x;
+                tr.kfY = tr.y;
+            }
+            const extraTracks = this.detectFeatures(this.currPyr[0].data, this.W, this.H, this.tracks, this.maxFeatures);
+            this.tracks.push(...extraTracks);
+            this.medianParallax = 0;
+
+            return { keyframeAdded: true, newPointsCount: addedCount };
+        }
+    }
+
+    // =========================================================================
+    // 3. VIEWPORT 3D INTERACTIF (THREE.JS + ORBIT CONTROLS AUTONOME)
+    // =========================================================================
+    class Viewport3D {
+        constructor(containerId) {
+            this.container = document.getElementById(containerId);
+            this.scene = new THREE.Scene();
+            this.scene.background = new THREE.Color(0x0e1013);
+
+            const w = this.container.clientWidth || 640;
+            const h = this.container.clientHeight || 420;
+            this.camera = new THREE.PerspectiveCamera(55, w / h, 0.05, 200);
+            this.camera.position.set(2.5, 2.0, 3.5);
+
+            this.renderer = new THREE.WebGLRenderer({ antialias: true });
+            this.renderer.setSize(w, h);
+            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            this.container.appendChild(this.renderer.domElement);
+
+            // Grille, anneau de repère subtil autour de l'origine et repère XYZ
+            const grid = new THREE.GridHelper(12, 24, 0x2d313c, 0x1d2027);
+            grid.position.y = -1.2;
+            this.scene.add(grid);
+
+            const originRingGeo = new THREE.RingGeometry(0.45, 0.47, 48);
+            originRingGeo.rotateX(-Math.PI / 2);
+            const originRingMat = new THREE.MeshBasicMaterial({
+                color: 0xea7600,
+                transparent: true,
+                opacity: 0.25,
+                side: THREE.DoubleSide
+            });
+            const originRing = new THREE.Mesh(originRingGeo, originRingMat);
+            originRing.position.y = -1.19;
+            this.scene.add(originRing);
+
+            const axes = new THREE.AxesHelper(0.6);
+            this.scene.add(axes);
+
+            // Nuage de points dynamique (pré-alloué jusqu'à 100 000 points)
+            this.maxCapacity = 100000;
+            this.positions = new Float32Array(this.maxCapacity * 3);
+            this.colors = new Float32Array(this.maxCapacity * 3);
+
+            this.pointGeometry = new THREE.BufferGeometry();
+            this.pointGeometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+            this.pointGeometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+            this.pointGeometry.setDrawRange(0, 0);
+
+            this.pointMaterial = new THREE.PointsMaterial({
+                size: 0.08,
+                vertexColors: true,
+                sizeAttenuation: true
+            });
+
+            this.pointCloud = new THREE.Points(this.pointGeometry, this.pointMaterial);
+            this.scene.add(this.pointCloud);
+
+            // Groupe contenant les pyramides de caméras (frustums) et la ligne de trajectoire
+            this.frustumGroup = new THREE.Group();
+            this.scene.add(this.frustumGroup);
+            this.showFrustums = true;
+
+            // Drapeau de contrôle manuel caméra + contrôles orbitaux souris & tactile intégrés
+            this.userMovedCamera = false;
+            this.target = new THREE.Vector3(0, 0, -2);
+            this.spherical = new THREE.Spherical().setFromVector3(
+                this.camera.position.clone().sub(this.target)
+            );
+            this.setupControls();
+            this.updateCameraTransform();
+
+            window.addEventListener('resize', () => this.onResize());
+            this.animate();
+        }
+
+        setupControls() {
+            const dom = this.renderer.domElement;
+            let isDragging = false;
+            let dragMode = 'orbit'; // 'orbit' ou 'pan'
+            let prevX = 0, prevY = 0;
+            let pinchDist = 0;
+
+            dom.addEventListener('contextmenu', e => e.preventDefault());
+
+            dom.addEventListener('mousedown', e => {
+                isDragging = true;
+                this.userMovedCamera = true;
+                dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+                prevX = e.clientX;
+                prevY = e.clientY;
+            });
+
+            window.addEventListener('mousemove', e => {
+                if (!isDragging) return;
+                const dx = e.clientX - prevX;
+                const dy = e.clientY - prevY;
+                prevX = e.clientX;
+                prevY = e.clientY;
+
+                if (dragMode === 'orbit') {
+                    this.spherical.theta -= dx * 0.007;
+                    this.spherical.phi = Math.max(0.08, Math.min(Math.PI - 0.08, this.spherical.phi - dy * 0.007));
+                } else {
+                    const panSpeed = this.spherical.radius * 0.0015;
+                    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
+                    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
+                    this.target.addScaledVector(right, -dx * panSpeed);
+                    this.target.addScaledVector(up, dy * panSpeed);
+                }
+                this.updateCameraTransform();
+            });
+
+            window.addEventListener('mouseup', () => { isDragging = false; });
+
+            dom.addEventListener('wheel', e => {
+                e.preventDefault();
+                this.userMovedCamera = true;
+                const factor = e.deltaY > 0 ? 1.1 : 0.9;
+                this.spherical.radius = Math.max(0.3, Math.min(40, this.spherical.radius * factor));
+                this.updateCameraTransform();
+            }, { passive: false });
+
+            // Support tactile (1 doigt = orbite, 2 doigts = zoom/panoramique)
+            dom.addEventListener('touchstart', e => {
+                this.userMovedCamera = true;
+                if (e.touches.length === 1) {
+                    isDragging = true;
+                    dragMode = 'orbit';
+                    prevX = e.touches[0].clientX;
+                    prevY = e.touches[0].clientY;
+                } else if (e.touches.length === 2) {
+                    isDragging = true;
+                    dragMode = 'pinch';
+                    pinchDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchmove', e => {
+                if (!isDragging) return;
+                if (e.touches.length === 1 && dragMode === 'orbit') {
+                    const dx = e.touches[0].clientX - prevX;
+                    const dy = e.touches[0].clientY - prevY;
+                    prevX = e.touches[0].clientX;
+                    prevY = e.touches[0].clientY;
+                    this.spherical.theta -= dx * 0.008;
+                    this.spherical.phi = Math.max(0.08, Math.min(Math.PI - 0.08, this.spherical.phi - dy * 0.008));
+                    this.updateCameraTransform();
+                } else if (e.touches.length === 2 && dragMode === 'pinch') {
+                    const newDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    if (pinchDist > 0) {
+                        this.spherical.radius = Math.max(0.3, Math.min(40, this.spherical.radius * (pinchDist / newDist)));
+                        this.updateCameraTransform();
+                    }
+                    pinchDist = newDist;
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchend', () => { isDragging = false; });
+        }
+
+        updateCameraTransform() {
+            const offset = new THREE.Vector3().setFromSpherical(this.spherical);
+            this.camera.position.copy(this.target).add(offset);
+            this.camera.lookAt(this.target);
+        }
+
+        // Met à jour le nuage de points et les pyramides de caméras
+        updateSceneData(points3D, keyframes) {
+            const count = Math.min(points3D.length, this.maxCapacity);
+            for (let i = 0; i < count; i++) {
+                const p = points3D[i];
+                const idx = i * 3;
+                this.positions[idx] = p.x;
+                this.positions[idx + 1] = p.y;
+                this.positions[idx + 2] = p.z;
+
+                this.colors[idx] = p.r / 255;
+                this.colors[idx + 1] = p.g / 255;
+                this.colors[idx + 2] = p.b / 255;
+            }
+            this.pointGeometry.attributes.position.needsUpdate = true;
+            this.pointGeometry.attributes.color.needsUpdate = true;
+            this.pointGeometry.setDrawRange(0, count);
+
+            // Reconstruire les frustums des Keyframes (échelle 0.22 pour meilleure lisibilité)
+            while (this.frustumGroup.children.length > 0) {
+                this.frustumGroup.remove(this.frustumGroup.children[0]);
+            }
+
+            if (keyframes.length > 0) {
+                const pathPts = [];
+                keyframes.forEach((kf, idx) => {
+                    const isLast = idx === keyframes.length - 1;
+                    const color = isLast ? 0xea7600 : 0x38bdf8;
+                    const frustum = this.createFrustumWireframe(0.22, color);
+
+                    // Convertir pose repère Vision -> repère 3D Three.js
+                    const pos = new THREE.Vector3(kf.t[0], -kf.t[1], -kf.t[2]);
+                    frustum.position.copy(pos);
+                    pathPts.push(pos);
+
+                    // Appliquer l'orientation
+                    const m = new THREE.Matrix4();
+                    const R = kf.R;
+                    m.set(
+                        R[0], -R[1], -R[2], 0,
+                        -R[3], R[4], R[5], 0,
+                        -R[6], R[7], R[8], 0,
+                        0, 0, 0, 1
+                    );
+                    frustum.quaternion.setFromRotationMatrix(m);
+                    this.frustumGroup.add(frustum);
+                });
+
+                if (pathPts.length > 1) {
+                    const lineGeo = new THREE.BufferGeometry().setFromPoints(pathPts);
+                    const lineMat = new THREE.LineBasicMaterial({ color: 0xf59e0b });
+                    this.frustumGroup.add(new THREE.Line(lineGeo, lineMat));
+                }
+            }
+        }
+
+        createFrustumWireframe(scale, colorHex) {
+            const w = 0.8 * scale;
+            const h = 0.45 * scale;
+            const z = -1.1 * scale;
+            const pts = [
+                new THREE.Vector3(0, 0, 0), new THREE.Vector3(-w, h, z),
+                new THREE.Vector3(0, 0, 0), new THREE.Vector3(w, h, z),
+                new THREE.Vector3(0, 0, 0), new THREE.Vector3(w, -h, z),
+                new THREE.Vector3(0, 0, 0), new THREE.Vector3(-w, -h, z),
+                new THREE.Vector3(-w, h, z), new THREE.Vector3(w, h, z),
+                new THREE.Vector3(w, h, z), new THREE.Vector3(w, -h, z),
+                new THREE.Vector3(w, -h, z), new THREE.Vector3(-w, -h, z),
+                new THREE.Vector3(-w, -h, z), new THREE.Vector3(-w, h, z)
+            ];
+            const geo = new THREE.BufferGeometry().setFromPoints(pts);
+            const mat = new THREE.LineBasicMaterial({ color: colorHex });
+            return new THREE.LineSegments(geo, mat);
+        }
+
+        centerOnPointCloud(points3D, resetManualFlag = true) {
+            if (resetManualFlag) {
+                this.userMovedCamera = false;
+            }
+            if (points3D.length === 0) {
+                this.target.set(0, 0, -2);
+                this.spherical.radius = 4.2;
+                this.updateCameraTransform();
+                return;
+            }
+
+            // Calculer la boîte englobante (Bounding Box) robuste en écartant 5% d'extrêmes
+            const xs = points3D.map(p => p.x).sort((a, b) => a - b);
+            const ys = points3D.map(p => p.y).sort((a, b) => a - b);
+            const zs = points3D.map(p => p.z).sort((a, b) => a - b);
+
+            const lo = Math.floor(points3D.length * 0.05);
+            const hi = Math.max(lo, Math.ceil(points3D.length * 0.95) - 1);
+
+            const minX = xs[lo], maxX = xs[hi];
+            const minY = ys[lo], maxY = ys[hi];
+            const minZ = zs[lo], maxZ = zs[hi];
+
+            const cx = (minX + maxX) * 0.5;
+            const cy = (minY + maxY) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+
+            const spanX = maxX - minX;
+            const spanY = maxY - minY;
+            const spanZ = maxZ - minZ;
+            const boundingRadius = Math.max(0.25, Math.hypot(spanX, spanY, spanZ) * 0.5);
+
+            this.target.set(cx, cy, cz);
+            this.spherical.radius = Math.max(0.9, Math.min(25, boundingRadius * 2.2));
+            this.updateCameraTransform();
+        }
+
+        setPointSize(size) {
+            this.pointMaterial.size = size;
+        }
+
+        onResize() {
+            const w = this.container.clientWidth;
+            const h = this.container.clientHeight;
+            if (w > 0 && h > 0) {
+                this.camera.aspect = w / h;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(w, h);
+            }
+        }
+
+        animate() {
+            requestAnimationFrame(() => this.animate());
+            this.renderer.render(this.scene, this.camera);
+        }
+    }
+
+    // =========================================================================
+    // 4. EXPORTATION FICHIERS 3D COMPATIBLES BLENDER (.PLY & .OBJ)
+    // =========================================================================
+    // Maillage 2.5D : triangulation de Delaunay dans le plan image de la 1re caméra, puis relèvement en 3D.
+    // Adapté à un scan vu d'un côté ; les triangles trop longs (sauts de profondeur) sont écartés.
+    const MeshBuilder = {
+        delaunay2D(pts) {
+            const n = pts.length;
+            if (n < 3) return [];
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const p of pts) {
+                minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+                minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+            }
+            const d = Math.max(maxX - minX, maxY - minY) || 1;
+            const mx = (minX + maxX) / 2, my = (minY + maxY) / 2;
+            const P = pts.concat([[mx - 20 * d, my - d], [mx, my + 20 * d], [mx + 20 * d, my - d]]);
+
+            const makeTri = (a, b, c) => {
+                const ax = P[a][0], ay = P[a][1], bx = P[b][0], by = P[b][1], cx = P[c][0], cy = P[c][1];
+                const D = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+                if (Math.abs(D) < 1e-18) return { a, b, c, cx: 0, cy: 0, r2: -1 };
+                const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+                const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / D;
+                const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / D;
+                return { a, b, c, cx: ux, cy: uy, r2: (ax - ux) * (ax - ux) + (ay - uy) * (ay - uy) };
+            };
+
+            let tris = [makeTri(n, n + 1, n + 2)];
+            for (let i = 0; i < n; i++) {
+                const px = P[i][0], py = P[i][1];
+                const keep = [];
+                const edgeCount = new Map();
+                const addEdge = (u, v) => {
+                    const key = u < v ? u + '_' + v : v + '_' + u;
+                    const e = edgeCount.get(key);
+                    if (e) e.count++; else edgeCount.set(key, { u, v, count: 1 });
+                };
+                for (const t of tris) {
+                    const dx = px - t.cx, dy = py - t.cy;
+                    if (dx * dx + dy * dy < t.r2) {
+                        addEdge(t.a, t.b); addEdge(t.b, t.c); addEdge(t.c, t.a);
+                    } else keep.push(t);
+                }
+                for (const e of edgeCount.values()) {
+                    if (e.count === 1) keep.push(makeTri(e.u, e.v, i));
+                }
+                tris = keep;
+            }
+            return tris.filter(t => t.a < n && t.b < n && t.c < n).map(t => [t.a, t.b, t.c]);
+        },
+
+        // visionPts : points en repère Vision (caméra 1 = origine, Z vers l'avant)
+        // bPts      : mêmes points (même ordre) convertis en repère Blender (Z haut)
+        // Retourne { vertices: [{x,y,z,r,g,b}], faces: [[i,j,k]] } en repère Blender
+        build(visionPts, bPts) {
+            const idx = [];
+            const proj = [];
+            for (let i = 0; i < visionPts.length; i++) {
+                const p = visionPts[i];
+                if (p.z > 0.05) { idx.push(i); proj.push([p.x / p.z, p.y / p.z]); }
+            }
+            const rawTris = this.delaunay2D(proj);
+            if (rawTris.length === 0) return { vertices: [], faces: [] };
+
+            const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+            const info = rawTris.map(t => {
+                const A = visionPts[idx[t[0]]], B = visionPts[idx[t[1]]], C = visionPts[idx[t[2]]];
+                const e = [dist(A, B), dist(B, C), dist(C, A)];
+                const maxE = Math.max(...e);
+                const s = (e[0] + e[1] + e[2]) / 2;
+                const area = Math.sqrt(Math.max(0, s * (s - e[0]) * (s - e[1]) * (s - e[2])));
+                return { t, maxE, area };
+            });
+            const sortedE = info.map(o => o.maxE).sort((a, b) => a - b);
+            const medE = sortedE[Math.floor(sortedE.length * 0.5)] || 1;
+
+            // Écarte les triangles trop longs (sauts de profondeur) et les triangles très aplatis (bords)
+            const good = info.filter(o => o.maxE <= 3.0 * medE && o.area / (o.maxE * o.maxE) > 0.03);
+
+            // Ne conserve que les sommets utilisés + réindexation
+            const remap = new Map();
+            const vertices = [];
+            const faces = [];
+            const vid = (k) => {
+                const orig = idx[k];
+                if (!remap.has(orig)) {
+                    remap.set(orig, vertices.length);
+                    vertices.push(bPts[orig]);
+                }
+                return remap.get(orig);
+            };
+            for (const o of good) {
+                let [a, b, c] = o.t.map(vid);
+                // Orientation : normale vers la caméra (située à l'origine)
+                const A = vertices[a], B = vertices[b], C = vertices[c];
+                const ux = B.x - A.x, uy = B.y - A.y, uz = B.z - A.z;
+                const vx = C.x - A.x, vy = C.y - A.y, vz = C.z - A.z;
+                const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                const gx = (A.x + B.x + C.x) / 3, gy = (A.y + B.y + C.y) / 3, gz = (A.z + B.z + C.z) / 3;
+                if (nx * -gx + ny * -gy + nz * -gz < 0) { const tmp = b; b = c; c = tmp; }
+                faces.push([a, b, c]);
+            }
+            return { vertices, faces };
+        }
+    };
+
+    const Exporter3D = {
+        downloadBlob(content, filename, mimeType) {
+            const blob = new Blob([content], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+
+        // Génère un fichier Stanford PLY ASCII avec couleurs par sommet (x y z red green blue)
+        exportPLY(points3D) {
+            const lines = [
+                'ply',
+                'format ascii 1.0',
+                'comment Exported by Studio SfM 3D Web Scanner (Blender Ready)',
+                `element vertex ${points3D.length}`,
+                'property float x',
+                'property float y',
+                'property float z',
+                'property uchar red',
+                'property uchar green',
+                'property uchar blue',
+                'end_header'
+            ];
+
+            // Conversion vers le système de coordonnées Z-up de Blender (X = X, Y = -Z, Z = Y)
+            for (const p of points3D) {
+                const bx = p.x.toFixed(5);
+                const by = (-p.z).toFixed(5);
+                const bz = p.y.toFixed(5);
+                lines.push(`${bx} ${by} ${bz} ${p.r} ${p.g} ${p.b}`);
+            }
+
+            const timestamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+            this.downloadBlob(lines.join('\n'), `scan_sfm_${timestamp}.ply`, 'text/plain');
+        },
+
+        // Convertit les points Three (Y haut, Z arrière) en repère Blender (Z haut) : X=x, Y=-z, Z=y
+        toBlenderPoints(pointsThree) {
+            return pointsThree.map(p => ({ x: p.x, y: -p.z, z: p.y, r: p.r, g: p.g, b: p.b }));
+        },
+
+        // Mesh triangulé au format PLY ASCII (sommets colorés + faces)
+        exportMeshPLY(mesh) {
+            const lines = [
+                'ply', 'format ascii 1.0',
+                'comment Mesh exporte par Studio SfM 3D (triangulation 2.5D)',
+                `element vertex ${mesh.vertices.length}`,
+                'property float x', 'property float y', 'property float z',
+                'property uchar red', 'property uchar green', 'property uchar blue',
+                `element face ${mesh.faces.length}`,
+                'property list uchar int vertex_indices',
+                'end_header'
+            ];
+            for (const v of mesh.vertices) lines.push(`${v.x.toFixed(5)} ${v.y.toFixed(5)} ${v.z.toFixed(5)} ${v.r} ${v.g} ${v.b}`);
+            for (const f of mesh.faces) lines.push(`3 ${f[0]} ${f[1]} ${f[2]}`);
+            const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+            this.downloadBlob(lines.join('\n'), `scan_mesh_${ts}.ply`, 'text/plain');
+        },
+
+        // Script Python Blender : crée l'objet mesh + couleurs de sommets + matériau
+        exportBlenderScript(mesh) {
+            const verts = mesh.vertices.map(v => `(${v.x.toFixed(5)},${v.y.toFixed(5)},${v.z.toFixed(5)})`).join(',');
+            const cols = mesh.vertices.map(v => `(${(v.r / 255).toFixed(3)},${(v.g / 255).toFixed(3)},${(v.b / 255).toFixed(3)})`).join(',');
+            const faces = mesh.faces.map(f => `(${f[0]},${f[1]},${f[2]})`).join(',');
+            const py = [
+                '# Script Blender genere par Studio SfM 3D',
+                '# Usage : Blender > onglet Scripting > Ouvrir ce fichier > Executer le script (Alt+P)',
+                'import bpy',
+                '',
+                `verts = [${verts}]`,
+                `faces = [${faces}]`,
+                `cols = [${cols}]`,
+                '',
+                'mesh = bpy.data.meshes.new("Scan_SfM_Mesh")',
+                'mesh.from_pydata(verts, [], faces)',
+                'mesh.update()',
+                'obj = bpy.data.objects.new("Scan_SfM", mesh)',
+                'bpy.context.collection.objects.link(obj)',
+                '',
+                '# Couleurs par sommet',
+                'try:',
+                '    attr = mesh.color_attributes.new(name="Col", type="FLOAT_COLOR", domain="POINT")',
+                '    for i, c in enumerate(cols):',
+                '        attr.data[i].color = (c[0], c[1], c[2], 1.0)',
+                'except Exception:',
+                '    vc = mesh.vertex_colors.new(name="Col")',
+                '    for poly in mesh.polygons:',
+                '        for li, vi in zip(poly.loop_indices, poly.vertices):',
+                '            c = cols[vi]',
+                '            vc.data[li].color = (c[0], c[1], c[2], 1.0)',
+                '',
+                '# Materiau utilisant l\'attribut de couleur',
+                'mat = bpy.data.materials.new("Scan_SfM_Mat")',
+                'mat.use_nodes = True',
+                'nt = mat.node_tree',
+                'bsdf = nt.nodes.get("Principled BSDF")',
+                'col_node = nt.nodes.new("ShaderNodeVertexColor")',
+                'col_node.layer_name = "Col"',
+                'nt.links.new(col_node.outputs["Color"], bsdf.inputs["Base Color"])',
+                'obj.data.materials.append(mat)',
+                '',
+                'for p in mesh.polygons:',
+                '    p.use_smooth = True',
+                'bpy.context.view_layer.objects.active = obj',
+                'obj.select_set(True)',
+                'print("Mesh cree :", len(verts), "sommets,", len(faces), "faces")',
+                ''
+            ];
+            const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+            this.downloadBlob(py.join('\n'), `scan_blender_${ts}.py`, 'text/x-python');
+        },
+
+        // Génère un fichier Wavefront OBJ avec couleurs par sommet étendues (v x y z r g b)
+        exportOBJ(points3D, keyframes) {
+            const lines = [
+                '# Exported by Studio SfM 3D Web Scanner',
+                `# Vertices: ${points3D.length}`,
+                'o Scan_Nuage_Points'
+            ];
+
+            for (const p of points3D) {
+                const bx = p.x.toFixed(5);
+                const by = (-p.z).toFixed(5);
+                const bz = p.y.toFixed(5);
+                const r = (p.r / 255).toFixed(4);
+                const g = (p.g / 255).toFixed(4);
+                const b = (p.b / 255).toFixed(4);
+                lines.push(`v ${bx} ${by} ${bz} ${r} ${g} ${b}`);
+            }
+
+            // Ajouter la trajectoire de la caméra sous forme d'objet séparé
+            if (keyframes.length > 1) {
+                lines.push('', 'o Trajectoire_Camera');
+                const startIdx = points3D.length + 1;
+                for (const kf of keyframes) {
+                    const bx = kf.t[0].toFixed(5);
+                    const by = kf.t[2].toFixed(5);
+                    const bz = (-kf.t[1]).toFixed(5);
+                    lines.push(`v ${bx} ${by} ${bz}`);
+                }
+                const lineIndices = [];
+                for (let i = 0; i < keyframes.length; i++) {
+                    lineIndices.push(startIdx + i);
+                }
+                lines.push(`l ${lineIndices.join(' ')}`);
+            }
+
+            const timestamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+            this.downloadBlob(lines.join('\n'), `scan_sfm_${timestamp}.obj`, 'text/plain');
+        }
+    };
+
+    // =========================================================================
+    // 5. CONTRÔLEUR D'INTERFACE UTILISATEUR & GESTION CAMÉRA
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+        const videoEl = document.getElementById('video-feed');
+        const overlayCanvas = document.getElementById('overlay-canvas');
+        const overlayCtx = overlayCanvas.getContext('2d');
+        const cameraSelect = document.getElementById('camera-select');
+        const placeholderEl = document.getElementById('camera-placeholder');
+        const statusTextEl = document.getElementById('camera-status-text');
+        const hintOverlayEl = document.getElementById('empty-3d-hint');
+
+        const sfm = new SfMEngine(480, 270);
+        const viewport = new Viewport3D('viewport-3d');
+
+        let currentStream = null;
+        let currentFacingMode = 'environment';
+        let isScanning = false;
+        let lastFrameTime = performance.now();
+        let fpsSmooth = 0;
+
+        // État d'aide, objectif et arrêt automatique
+        let userDismissedHint = false;
+        let goalPoints = 500;
+        let autoStopEnabled = false;
+        let autoStopTriggered = false;
+
+        // Système de notifications non-intrusif
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                info: 'bg-[#22252c] border-[#383d48] text-gray-100',
+                success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+                warning: 'bg-amber-950/90 border-amber-500/50 text-amber-200',
+                error: 'bg-red-950/90 border-red-500/50 text-red-200'
+            };
+            const toast = document.createElement('div');
+            toast.className = `px-4 py-2.5 rounded-lg border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 pointer-events-auto ${colors[type]}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // Mettre à jour l'indicateur de complétude et l'état du bouton Exporter .PLY
+        function updateCompletenessUI() {
+            const count = sfm.points3D.length;
+            const pct = Math.min(100, Math.round((count / goalPoints) * 100));
+            const statusEl = document.getElementById('completeness-status');
+            const barEl = document.getElementById('completeness-bar');
+            const exportGroup = document.getElementById('export-btn-group');
+            const exportText = document.getElementById('text-export-ply');
+
+            barEl.style.width = `${pct}%`;
+
+            if (count === 0 && !isScanning) {
+                statusEl.textContent = 'En attente';
+                statusEl.className = 'font-semibold text-gray-400';
+                barEl.className = 'h-full bg-gray-600 transition-all duration-300';
+                exportGroup.classList.remove('ring-2', 'ring-emerald-400', 'animate-pulse');
+                exportText.textContent = 'Exporter .PLY';
+            } else if (count < 150) {
+                statusEl.textContent = `Insuffisant (${count} / 150 pts min)`;
+                statusEl.className = 'font-semibold text-amber-400';
+                barEl.className = 'h-full bg-amber-500 transition-all duration-300';
+                exportGroup.classList.remove('ring-2', 'ring-emerald-400', 'animate-pulse');
+                exportText.textContent = 'Exporter .PLY';
+            } else if (count < goalPoints) {
+                statusEl.textContent = `Exploitable .PLY (${count} pts — ${pct}%)`;
+                statusEl.className = 'font-semibold text-emerald-400';
+                barEl.className = 'h-full bg-emerald-500 transition-all duration-300';
+                exportGroup.classList.add('ring-2', 'ring-emerald-400');
+                exportGroup.classList.remove('animate-pulse');
+                exportText.textContent = 'Exporter .PLY (Prêt)';
+            } else {
+                statusEl.textContent = `Optimal Blender (${count} pts — 100%)`;
+                statusEl.className = 'font-semibold text-orange-400';
+                barEl.className = 'h-full bg-gradient-to-r from-emerald-500 to-orange-500 transition-all duration-300';
+                exportGroup.classList.add('ring-2', 'ring-emerald-400');
+                exportText.textContent = 'Exporter .PLY (Optimal)';
+            }
+        }
+
+        // Arrêter proprement le scan (bouton Terminer ou Arrêt auto)
+        function finalizeScan(toastMessage) {
+            isScanning = false;
+            const btn = document.getElementById('btn-toggle-scan');
+            const label = document.getElementById('text-toggle-scan');
+            const badge = document.getElementById('scan-badge');
+            const kfBtn = document.getElementById('btn-capture-kf');
+            const finishBtn = document.getElementById('btn-finish-scan');
+
+            btn.classList.remove('bg-amber-600', 'hover:bg-amber-500');
+            btn.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+            label.textContent = sfm.points3D.length > 0 ? 'Reprendre' : 'Démarrer';
+
+            badge.textContent = 'TERMINÉ — PRÊT À EXPORTER';
+            badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40';
+
+            kfBtn.disabled = true;
+            finishBtn.disabled = true;
+            overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+            if (sfm.points3D.length > 0) {
+                viewport.centerOnPointCloud(sfm.getPointsThree(), true);
+                showToast(`${toastMessage} (${sfm.points3D.length} points prêts pour .PLY)`, 'success');
+            } else {
+                showToast('Scan terminé : aucun point 3D triangulé.', 'warning');
+            }
+        }
+
+        // Lister les périphériques vidéo disponibles
+        async function populateCameras() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+                cameraSelect.innerHTML = '<option value="">API Caméra non supportée</option>';
+                return;
+            }
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const videoInputs = devices.filter(d => d.kind === 'videoinput');
+                cameraSelect.innerHTML = '';
+
+                if (videoInputs.length === 0) {
+                    cameraSelect.innerHTML = '<option value="">Aucune caméra détectée</option>';
+                    return;
+                }
+
+                videoInputs.forEach((dev, idx) => {
+                    const opt = document.createElement('option');
+                    opt.value = dev.deviceId;
+                    opt.textContent = dev.label || `Caméra ${idx + 1}`;
+                    cameraSelect.appendChild(opt);
+                });
+            } catch (err) {
+                console.error('Erreur enumerateDevices:', err);
+            }
+        }
+
+        // Démarrer le flux vidéo avec deviceId spécifique ou facingMode
+        async function startCamera(deviceId = null) {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                statusTextEl.textContent = 'Navigateur incompatible ou connexion non sécurisée (HTTPS requis).';
+                showToast('HTTPS ou localhost requis pour accéder à la caméra.', 'error');
+                return;
+            }
+
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+
+            const constraints = {
+                audio: false,
+                video: deviceId
+                    ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+                    : { facingMode: { ideal: currentFacingMode }, width: { ideal: 1280 }, height: { ideal: 720 } }
+            };
+
+            try {
+                currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+                videoEl.srcObject = currentStream;
+                await videoEl.play();
+
+                placeholderEl.classList.add('hidden');
+                await populateCameras();
+
+                // Synchroniser le menu déroulant avec la caméra active
+                const activeTrack = currentStream.getVideoTracks()[0];
+                if (activeTrack && activeTrack.getSettings().deviceId) {
+                    cameraSelect.value = activeTrack.getSettings().deviceId;
+                }
+
+                syncOverlaySize();
+                showToast('Flux vidéo actif. Cliquez sur "Démarrer" pour scanner.', 'success');
+            } catch (err) {
+                console.error('Erreur getUserMedia:', err);
+                placeholderEl.classList.remove('hidden');
+                statusTextEl.textContent = 'Accès caméra refusé ou indisponible.';
+                showToast('Impossible d’accéder à la caméra. Vérifiez les permissions.', 'error');
+            }
+        }
+
+        function syncOverlaySize() {
+            const rect = videoEl.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                overlayCanvas.width = rect.width;
+                overlayCanvas.height = rect.height;
+            }
+        }
+        window.addEventListener('resize', syncOverlaySize);
+
+        // Dessiner les points suivis et vecteurs de parallaxe sur le canvas superposé
+        function drawTrackingHUD() {
+            const cw = overlayCanvas.width;
+            const ch = overlayCanvas.height;
+            overlayCtx.clearRect(0, 0, cw, ch);
+
+            if (!isScanning || sfm.tracks.length === 0) return;
+
+            const scaleX = cw / sfm.W;
+            const scaleY = ch / sfm.H;
+
+            for (const tr of sfm.tracks) {
+                const x1 = tr.kfX * scaleX;
+                const y1 = tr.kfY * scaleY;
+                const x2 = tr.x * scaleX;
+                const y2 = tr.y * scaleY;
+
+                // Vecteur de déplacement depuis la dernière Keyframe
+                overlayCtx.beginPath();
+                overlayCtx.moveTo(x1, y1);
+                overlayCtx.lineTo(x2, y2);
+                overlayCtx.strokeStyle = tr.worldPtIdx >= 0 ? 'rgba(234, 118, 0, 0.75)' : 'rgba(56, 189, 248, 0.65)';
+                overlayCtx.lineWidth = 1.5;
+                overlayCtx.stroke();
+
+                // Point courant
+                overlayCtx.beginPath();
+                overlayCtx.arc(x2, y2, tr.worldPtIdx >= 0 ? 3 : 2.2, 0, Math.PI * 2);
+                overlayCtx.fillStyle = tr.worldPtIdx >= 0 ? '#ea7600' : '#34d399';
+                overlayCtx.fill();
+            }
+        }
+
+        // Boucle principale de traitement temps réel
+        function processingLoop() {
+            requestAnimationFrame(processingLoop);
+
+            const now = performance.now();
+            const dt = now - lastFrameTime;
+            lastFrameTime = now;
+            if (dt > 0) {
+                fpsSmooth = fpsSmooth * 0.85 + (1000 / dt) * 0.15;
+                document.getElementById('stat-fps').textContent = Math.round(fpsSmooth);
+            }
+
+            if (!isScanning || videoEl.readyState < 2) return;
+
+            const res = sfm.processFrame(videoEl);
+            drawTrackingHUD();
+
+            // Mise à jour des statistiques
+            document.getElementById('stat-tracks').textContent = sfm.tracks.length;
+            document.getElementById('stat-keyframes').textContent = sfm.keyframes.length;
+            document.getElementById('stat-points3d').textContent = sfm.points3D.length;
+
+            // Mise à jour de la barre de parallaxe
+            const pVal = Math.round(sfm.medianParallax);
+            const pPct = Math.min(100, Math.round((sfm.medianParallax / sfm.parallaxThreshold) * 100));
+            document.getElementById('parallax-value').textContent = `${pVal} / ${sfm.parallaxThreshold} px`;
+            document.getElementById('parallax-bar').style.width = `${pPct}%`;
+
+            if (pPct >= 85) {
+                document.getElementById('parallax-instruction').textContent = 'Parallaxe optimale atteinte !';
+            } else {
+                document.getElementById('parallax-instruction').textContent = 'Déplacez latéralement la caméra (parallaxe)';
+            }
+
+            if (res.keyframeAdded) {
+                viewport.updateSceneData(sfm.getPointsThree(), sfm.keyframes);
+                updateCompletenessUI();
+
+                if (sfm.points3D.length > 0) {
+                    hintOverlayEl.classList.add('hidden');
+                    // Recentrage automatique continu tant que l'utilisateur n'a pas déplacé manuellement la vue 3D
+                    if (!viewport.userMovedCamera) {
+                        viewport.centerOnPointCloud(sfm.getPointsThree(), false);
+                    }
+                }
+                if (res.newPointsCount > 0) {
+                    showToast(`Keyframe #${sfm.keyframes.length} : +${res.newPointsCount} points 3D`, 'info');
+                }
+
+                // Arrêt automatique si l'utilisateur a coché "Arrêt auto" et atteint l'objectif
+                if (autoStopEnabled && !autoStopTriggered && sfm.points3D.length >= goalPoints) {
+                    autoStopTriggered = true;
+                    finalizeScan(`Objectif atteint (${goalPoints} pts) !`);
+                }
+            }
+        }
+
+        // Événements UI
+        document.getElementById('btn-init-camera').addEventListener('click', () => startCamera());
+        cameraSelect.addEventListener('change', e => {
+            if (e.target.value) startCamera(e.target.value);
+        });
+
+        document.getElementById('btn-switch-facing').addEventListener('click', () => {
+            currentFacingMode = (currentFacingMode === 'environment') ? 'user' : 'environment';
+            startCamera(null);
+        });
+
+        // Démarrer / Mettre en pause le scan
+        document.getElementById('btn-toggle-scan').addEventListener('click', async () => {
+            if (!currentStream) {
+                await startCamera();
+                if (!currentStream) return;
+            }
+
+            isScanning = !isScanning;
+            const btn = document.getElementById('btn-toggle-scan');
+            const label = document.getElementById('text-toggle-scan');
+            const badge = document.getElementById('scan-badge');
+            const kfBtn = document.getElementById('btn-capture-kf');
+            const finishBtn = document.getElementById('btn-finish-scan');
+            const hud = document.getElementById('parallax-hud');
+
+            if (isScanning) {
+                btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-500');
+                btn.classList.add('bg-amber-600', 'hover:bg-amber-500');
+                label.textContent = 'Pause';
+                badge.textContent = 'SCAN EN COURS';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                kfBtn.disabled = false;
+                finishBtn.disabled = false;
+                hud.classList.remove('hidden');
+                // Masquer automatiquement la fenêtre d'aide du viewport dès le démarrage
+                hintOverlayEl.classList.add('hidden');
+                updateCompletenessUI();
+                syncOverlaySize();
+            } else {
+                btn.classList.remove('bg-amber-600', 'hover:bg-amber-500');
+                btn.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+                label.textContent = 'Reprendre';
+                badge.textContent = 'EN PAUSE';
+                badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                kfBtn.disabled = true;
+            }
+        });
+
+        // Bouton Terminer
+        document.getElementById('btn-finish-scan').addEventListener('click', () => {
+            finalizeScan('Scan terminé');
+        });
+
+        // Capture manuelle d'une Keyframe
+        document.getElementById('btn-capture-kf').addEventListener('click', () => {
+            if (!isScanning) return;
+            const res = sfm.promoteCurrentFrameToKeyframe();
+            if (res.keyframeAdded) {
+                viewport.updateSceneData(sfm.getPointsThree(), sfm.keyframes);
+                updateCompletenessUI();
+                hintOverlayEl.classList.add('hidden');
+                if (!viewport.userMovedCamera) {
+                    viewport.centerOnPointCloud(sfm.getPointsThree(), false);
+                }
+                showToast(`Keyframe capturée (+${res.newPointsCount} points 3D)`, 'success');
+            } else {
+                showToast('Parallaxe insuffisante : déplacez davantage la caméra latéralement.', 'warning');
+            }
+        });
+
+        // Réinitialisation complète
+        document.getElementById('btn-reset-scan').addEventListener('click', () => {
+            isScanning = false;
+            autoStopTriggered = false;
+            sfm.reset();
+            viewport.updateSceneData([], []);
+            viewport.centerOnPointCloud([], true);
+            updateCompletenessUI();
+            overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+            const btn = document.getElementById('btn-toggle-scan');
+            btn.classList.remove('bg-amber-600', 'hover:bg-amber-500');
+            btn.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+            document.getElementById('text-toggle-scan').textContent = 'Démarrer';
+            document.getElementById('scan-badge').textContent = 'EN ATTENTE';
+            document.getElementById('scan-badge').className = 'text-[11px] font-semibold px-2 py-0.5 rounded bg-gray-700 text-gray-300';
+            document.getElementById('btn-capture-kf').disabled = true;
+            document.getElementById('btn-finish-scan').disabled = true;
+
+            document.getElementById('stat-tracks').textContent = '0';
+            document.getElementById('stat-keyframes').textContent = '0';
+            document.getElementById('stat-points3d').textContent = '0';
+            document.getElementById('parallax-bar').style.width = '0%';
+            if (!userDismissedHint) {
+                hintOverlayEl.classList.remove('hidden');
+            }
+            showToast('Scan réinitialisé.', 'info');
+        });
+
+        // Fermeture / affichage manuel de la fenêtre d'aide du Viewport 3D
+        function dismissViewportHint() {
+            userDismissedHint = true;
+            hintOverlayEl.classList.add('hidden');
+        }
+        document.getElementById('btn-close-3d-hint').addEventListener('click', dismissViewportHint);
+        document.getElementById('btn-dismiss-3d-hint').addEventListener('click', dismissViewportHint);
+        document.getElementById('btn-toggle-3d-hint').addEventListener('click', () => {
+            hintOverlayEl.classList.toggle('hidden');
+        });
+
+        // Contrôles de l'objectif et arrêt automatique
+        document.getElementById('select-goal-pts').addEventListener('change', e => {
+            goalPoints = Number(e.target.value);
+            autoStopTriggered = false;
+            document.getElementById('goal-label-right').textContent = `≥ ${goalPoints} pts : Optimal`;
+            updateCompletenessUI();
+        });
+
+        document.getElementById('chk-auto-stop').addEventListener('change', e => {
+            autoStopEnabled = e.target.checked;
+            autoStopTriggered = false;
+        });
+
+        // Sliders et paramètres
+        document.getElementById('chk-auto-kf').addEventListener('change', e => {
+            sfm.autoKeyframe = e.target.checked;
+        });
+
+        document.getElementById('slider-fov').addEventListener('input', e => {
+            sfm.fovDeg = Number(e.target.value);
+            document.getElementById('val-fov').textContent = `${sfm.fovDeg}°`;
+        });
+
+        document.getElementById('slider-parallax').addEventListener('input', e => {
+            sfm.parallaxThreshold = Number(e.target.value);
+            document.getElementById('val-parallax').textContent = `${sfm.parallaxThreshold} px`;
+        });
+
+        document.getElementById('slider-maxpts').addEventListener('input', e => {
+            sfm.maxFeatures = Number(e.target.value);
+            document.getElementById('val-maxpts').textContent = `${sfm.maxFeatures}`;
+        });
+
+        document.getElementById('slider-ptsize').addEventListener('input', e => {
+            const sz = Number(e.target.value);
+            viewport.setPointSize(sz);
+            document.getElementById('val-ptsize').textContent = sz.toFixed(3);
+        });
+
+        // Contrôles Viewport 3D
+        document.getElementById('btn-center-view').addEventListener('click', () => {
+            viewport.centerOnPointCloud(sfm.getPointsThree(), true);
+        });
+
+        document.getElementById('btn-toggle-frustums').addEventListener('click', e => {
+            viewport.showFrustums = !viewport.showFrustums;
+            viewport.frustumGroup.visible = viewport.showFrustums;
+            e.target.textContent = `Poses Caméra: ${viewport.showFrustums ? 'ON' : 'OFF'}`;
+        });
+
+        // Exportation .PLY et .OBJ
+        document.getElementById('btn-export-ply').addEventListener('click', () => {
+            if (sfm.points3D.length === 0) {
+                showToast('Aucun point 3D à exporter. Effectuez un scan d’abord.', 'warning');
+                return;
+            }
+            Exporter3D.exportPLY(sfm.getPointsThree());
+            showToast(`Fichier .PLY exporté (${sfm.points3D.length} sommets colorés) !`, 'success');
+        });
+
+        function buildScanMesh() {
+            if (sfm.points3D.length < 4) {
+                showToast('Pas assez de points 3D pour générer un mesh (min. 4).', 'warning');
+                return null;
+            }
+            const mesh = MeshBuilder.build(sfm.points3D, Exporter3D.toBlenderPoints(sfm.getPointsThree()));
+            if (mesh.faces.length === 0) {
+                showToast('Mesh vide : scannez davantage de points (parallaxe latérale).', 'warning');
+                return null;
+            }
+            return mesh;
+        }
+
+        document.getElementById('btn-export-mesh-ply').addEventListener('click', () => {
+            const mesh = buildScanMesh();
+            if (!mesh) return;
+            Exporter3D.exportMeshPLY(mesh);
+            showToast(`Mesh .PLY exporté (${mesh.vertices.length} sommets, ${mesh.faces.length} faces)`, 'success');
+        });
+
+        document.getElementById('btn-export-mesh-py').addEventListener('click', () => {
+            const mesh = buildScanMesh();
+            if (!mesh) return;
+            Exporter3D.exportBlenderScript(mesh);
+            showToast(`Script Blender exporté (${mesh.faces.length} faces)`, 'success');
+        });
+
+        document.getElementById('btn-export-obj').addEventListener('click', () => {
+            if (sfm.points3D.length === 0) {
+                showToast('Aucun point 3D à exporter. Effectuez un scan d’abord.', 'warning');
+                return;
+            }
+            Exporter3D.exportOBJ(sfm.getPointsThree(), sfm.keyframes);
+            showToast(`Fichier .OBJ exporté avec trajectoire caméra !`, 'success');
+        });
+
+        // Modale d'aide Blender
+        const modal = document.getElementById('modal-blender');
+        document.getElementById('btn-help').addEventListener('click', () => modal.classList.remove('hidden'));
+        document.getElementById('btn-close-modal').addEventListener('click', () => modal.classList.add('hidden'));
+        document.getElementById('btn-ok-modal').addEventListener('click', () => modal.classList.add('hidden'));
+
+        // Démarrer automatiquement la caméra et la boucle de rendu
+        startCamera();
+        processingLoop();
+    });
+    </script>
+</body>
+</html>
